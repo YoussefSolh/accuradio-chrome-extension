@@ -1,0 +1,6 @@
+services:
+  tests:
+    build: .
+    ipc: host
+    volumes:
+      - ./test-results:/app/test-results
