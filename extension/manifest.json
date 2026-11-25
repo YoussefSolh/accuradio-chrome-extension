@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "AccuRadio Login",
+  "version": "0.1.0",
+  "description": "Log in to AccuRadio from the toolbar.",
+  "action": { "default_popup": "popup.html" },
+  "background": { "service_worker": "background.js" },
+  "host_permissions": ["https://www.accuradio.com/*"]
+}

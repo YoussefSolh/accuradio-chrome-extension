@@ -1,0 +1,28 @@
+const base = require('@playwright/test');
+const path = require('path');
+const os = require('os');
+const fs = require('fs');
+
+const extensionPath = path.join(__dirname, '..', 'extension');
+
+const test = base.test.extend({
+  context: async ({}, use) => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-ext-'));
+    const context = await base.chromium.launchPersistentContext(userDataDir, {
+      headless: false,
+      args: [
+        `--disable-extensions-except=${extensionPath}`,
+        `--load-extension=${extensionPath}`,
+      ],
+    });
+    await use(context);
+    await context.close();
+  },
+  extensionId: async ({ context }, use) => {
+    let [worker] = context.serviceWorkers();
+    if (!worker) worker = await context.waitForEvent('serviceworker');
+    await use(worker.url().split('/')[2]);
+  },
+});
+
+module.exports = { test, expect: base.expect };
