@@ -7,7 +7,19 @@ function updateOnlineState() {
   loginButton.disabled = !navigator.onLine;
 }
 
+let opening = false;
+
 async function openLogin() {
+  if (opening) return;
+  opening = true;
+  try {
+    await focusOrCreateLoginTab();
+  } finally {
+    opening = false;
+  }
+}
+
+async function focusOrCreateLoginTab() {
   const [existing] = await chrome.tabs.query({ url: 'https://www.accuradio.com/log-in*' });
   if (existing) {
     await chrome.tabs.update(existing.id, { active: true });
