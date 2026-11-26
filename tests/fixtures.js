@@ -17,6 +17,7 @@ const test = base.test.extend({
     });
     await use(context);
     await context.close();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
   },
   extensionId: async ({ context }, use) => {
     let [worker] = context.serviceWorkers();
