@@ -7,4 +7,5 @@ RUN npm ci
 
 COPY . .
 
-CMD ["xvfb-run", "-a", "npx", "playwright", "test"]
+ENV DISPLAY=:99
+CMD ["sh", "-c", "Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp & sleep 1 && exec npx playwright test"]

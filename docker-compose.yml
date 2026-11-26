@@ -2,5 +2,6 @@ services:
   tests:
     build: .
     ipc: host
+    init: true
     volumes:
       - ./test-results:/app/test-results

@@ -13,7 +13,7 @@ Embedding AccuRadio's login in a popup iframe was tried and fails: the framed si
 - `npm install && npx playwright install chromium`: one-time setup.
 - `npm test` (`npx playwright test`): run the suite. Tests launch a headed Chromium with `extension/` loaded, so a browser window appears briefly.
 - `npx playwright test -g "<test name>"`: run a single test.
-- `npm run test:docker`: the same suite in Docker (Playwright image, `xvfb-run`). Not yet verified because Docker isn't installed on the dev machine.
+- `npm run test:docker`: the same suite in Docker (Playwright image, Xvfb started explicitly in the Dockerfile CMD; `xvfb-run` hangs as PID 1). Verified: 4 passed. Docker Desktop must be running.
 
 ## Architecture notes
 
