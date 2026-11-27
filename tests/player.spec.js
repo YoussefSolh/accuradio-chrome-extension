@@ -90,3 +90,62 @@ test('service worker restart while audio plays: state recovers from the offscree
   await send(page, { type: 'next' });
   await expect.poll(async () => (await state(page)).track?.title).toBe('Song b');
 });
+
+test('idle state carries the default volume', async ({ context, extensionId }) => {
+  const page = await hostPage(context, extensionId);
+  expect(await state(page)).toMatchObject({ volume: 1, muted: false });
+});
+
+test('volume and mute commands update the audio element, state and storage', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+
+  expect(await send(page, { type: 'volume', value: 0.4 })).toMatchObject({ volume: 0.4, muted: false });
+  expect(await state(page)).toMatchObject({ volume: 0.4, muted: false });
+  expect(await send(page, { type: 'mute', muted: true })).toMatchObject({ volume: 0.4, muted: true });
+  expect(await send(page, { type: 'mute', muted: false })).toMatchObject({ volume: 0.4, muted: false });
+
+  // Raising the volume while muted unmutes; out-of-range values are clamped.
+  await send(page, { type: 'mute', muted: true });
+  expect(await send(page, { type: 'volume', value: 0.7 })).toMatchObject({ volume: 0.7, muted: false });
+  expect(await send(page, { type: 'volume', value: 5 })).toMatchObject({ volume: 1 });
+  expect(await send(page, { type: 'volume', value: -1 })).toMatchObject({ volume: 0 });
+  await send(page, { type: 'volume', value: 0.4 });
+
+  const stored = await page.evaluate(() => chrome.storage.local.get('volume'));
+  expect(stored.volume).toBe(0.4);
+  expect(api.unexpected).toEqual([]);
+});
+
+test('the persisted volume is restored when the player starts', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  await page.evaluate(() => chrome.storage.local.set({ volume: 0.3 }));
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  expect(await state(page)).toMatchObject({ volume: 0.3, muted: false });
+});
+
+test('volume and mute survive a service worker restart', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  await send(page, { type: 'volume', value: 0.5 });
+  await send(page, { type: 'mute', muted: true });
+  await stopServiceWorker(context, page);
+  expect(await state(page)).toMatchObject({ volume: 0.5, muted: true });
+});
+
+test('switching channel keeps the mute setting', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  await send(page, { type: 'mute', muted: true });
+  await send(page, { type: 'play', channel: { ...CHANNEL, id: 'chan-2', title: 'Other' } });
+  await expectStatus(page, 'playing');
+  expect(await state(page)).toMatchObject({ muted: true });
+});

@@ -5,7 +5,7 @@
   "description": "Play your AccuRadio favorites from the toolbar.",
   "action": { "default_popup": "popup.html" },
   "background": { "service_worker": "background.js" },
-  "permissions": ["offscreen"],
+  "permissions": ["offscreen", "storage"],
   "host_permissions": [
     "https://www.accuradio.com/*",
     "https://d1qg6pckcqcdk0.cloudfront.net/*",

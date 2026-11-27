@@ -6,7 +6,8 @@ const client = AccuRadio.createClient((url, init) => fetch(url, init));
 const MAX_TRACK_FAILURES = 3;
 
 const audio = new Audio(); // no crossOrigin: the CDN files carry no CORS headers
-let state = { status: 'idle', channel: null, track: null, error: null };
+let state = { status: 'idle', channel: null, track: null, error: null, volume: audio.volume, muted: audio.muted };
+let recordedTrack = null; // the track already sent to the history, so pause/resume does not re-record it
 let queue = [];
 let generation = 0; // bumped on every play/next so stale async results are ignored
 let failures = 0;
@@ -76,9 +77,35 @@ function skip() {
   return playNext();
 }
 
+function recordHistory() {
+  const { channel, track } = state;
+  if (!channel || !track || recordedTrack === track) return;
+  recordedTrack = track;
+  chrome.runtime.sendMessage({
+    type: 'record',
+    entry: {
+      channelId: channel.id,
+      andoid: channel.andoid,
+      channelTitle: channel.title,
+      channelArt: channel.art,
+      title: track.title,
+      artist: track.artist,
+      artUrl: track.artUrl,
+      playedAt: Date.now(),
+    },
+  }).catch(() => {});
+}
+
+function setVolume(value, unmute = true) {
+  audio.volume = Math.min(1, Math.max(0, Number(value) || 0));
+  if (unmute && audio.volume > 0 && audio.muted) audio.muted = false;
+  setState({ volume: audio.volume, muted: audio.muted });
+}
+
 audio.addEventListener('playing', () => {
   failures = 0;
   setState({ status: 'playing', error: null });
+  recordHistory();
 });
 
 audio.addEventListener('ended', () => {
@@ -100,6 +127,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.target !== 'offscreen') return;
   switch (msg.type) {
     case 'play':
+      if (typeof msg.volume === 'number') setVolume(msg.volume, false);
       start(msg.channel);
       break;
     case 'next':
@@ -113,6 +141,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       break;
     case 'resume':
       if (state.status === 'paused') audio.play().catch(() => {});
+      break;
+    case 'volume':
+      setVolume(msg.value);
+      break;
+    case 'mute':
+      audio.muted = !!msg.muted;
+      setState({ muted: audio.muted });
       break;
     case 'getState':
       break;
