@@ -6,7 +6,7 @@ const TABS = ['favorites', 'played'];
 const client = AccuRadio.createClient((url, init) => fetch(url, init));
 const $ = (id) => document.getElementById(id);
 
-let playerState = { status: 'idle', channel: null, track: null, error: null, volume: 1, muted: false };
+let playerState = { status: 'idle', channel: null, track: null, error: null, volume: 0.7, muted: false };
 let apiError = null;
 let loadId = 0;
 let sliding = false;
@@ -26,7 +26,7 @@ function setStatus(loggedIn) {
 }
 
 function renderVolume() {
-  const { volume = 1, muted = false } = playerState;
+  const { volume = 0.7, muted = false } = playerState;
   const mute = $('btn-mute');
   mute.dataset.muted = String(muted);
   mute.setAttribute('aria-label', muted ? 'Unmute' : 'Mute');

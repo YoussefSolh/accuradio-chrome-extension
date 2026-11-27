@@ -37,7 +37,7 @@ Offscreen → background: `{type: 'record', entry}` once per track that reaches 
 
 ### Storage (`chrome.storage.local`)
 
-- `volume`: number 0..1, restored on every `play` (the mute flag is not persisted).
+- `volume`: number 0..1 (slider 0-100, linear), restored on every `play`; defaults to 0.7 when nothing is stored, like the AccuRadio site (a stored 0 or 1 is respected). The mute flag is not persisted.
 - `playedSongs`: newest-first array, capped at 50, of `{channelId, andoid, channelTitle, channelArt, title, artist, artUrl, playedAt}`; a track equal (channel+title+artist) to the newest entry is not re-added. Local only, no AccuRadio call. The popup reads it, listens to `storage.onChanged`, and its Clear played songs button sends `clearPlayed` to the worker. The key was previously `history`; the worker migrates it once on start (moves it to `playedSongs` unless that already exists, then removes `history`).
 - `activeTab`: `'favorites'|'played'`, the popup's selected tab (any other stored value, e.g. the old `'history'`, falls back to favorites).
 

@@ -6,6 +6,7 @@ const client = AccuRadio.createClient((url, init) => fetch(url, init));
 const MAX_TRACK_FAILURES = 3;
 
 const audio = new Audio(); // no crossOrigin: the CDN files carry no CORS headers
+audio.volume = 0.7; // site default; the persisted level overrides it on every play
 let state = { status: 'idle', channel: null, track: null, error: null, volume: audio.volume, muted: audio.muted };
 let recordedTrack = null; // the track already sent to the played songs, so pause/resume does not re-record it
 let queue = [];

@@ -231,7 +231,7 @@ test('volume: slider and mute button drive the player and reflect its state', as
   const popup = await openPopup(context, extensionId);
   await popup.locator('button.channel', { hasText: 'Twang' }).click();
   await expect(popup.locator('#np-title')).toHaveText('Song a');
-  await expect(popup.locator('#volume')).toHaveValue('100');
+  await expect(popup.locator('#volume')).toHaveValue('70');
   await expect(popup.locator('#volume')).toHaveAttribute('aria-label', 'Volume');
   await expect(popup.locator('#btn-mute')).toHaveAttribute('aria-label', 'Mute');
 
@@ -444,4 +444,20 @@ test('Clear played songs button text', async ({ api, context, extensionId }) => 
   await seedPlayed(popup, [entry(1, 5)]);
   await popup.locator('#tab-played').click();
   await expect(popup.locator('#clear-played')).toHaveText('Clear played songs');
+});
+
+test('volume slider: range 0-100, starts at 70 by default, shows a stored 1.0 as 100', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  api.playlist = [rawSong('a')];
+  const first = await openPopup(context, extensionId);
+  await expect(first.locator('#volume')).toHaveAttribute('min', '0');
+  await expect(first.locator('#volume')).toHaveAttribute('max', '100');
+  await expect(first.locator('#volume')).toHaveValue('70');
+  await first.evaluate(() => chrome.storage.local.set({ volume: 1 }));
+  await first.locator('button.channel', { hasText: 'Twang' }).click();
+  await expect(first.locator('#np-title')).toHaveText('Song a');
+  await expect(first.locator('#volume')).toHaveValue('100');
+  await first.close();
+  const second = await openPopup(context, extensionId);
+  await expect(second.locator('#volume')).toHaveValue('100');
 });

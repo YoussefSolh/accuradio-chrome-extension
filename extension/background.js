@@ -2,7 +2,9 @@
 // restarts; this worker only creates that document and forwards commands to it.
 importScripts('lib/messages.js');
 
-const IDLE_STATE = { status: 'idle', channel: null, track: null, error: null, volume: 1, muted: false };
+// Matches the AccuRadio site: volume starts at 70% (range 0-100%).
+const DEFAULT_VOLUME = 0.7;
+const IDLE_STATE = { status: 'idle', channel: null, track: null, error: null, volume: DEFAULT_VOLUME, muted: false };
 const COMMANDS = ['getState', 'play', 'pause', 'resume', 'next', 'volume', 'mute'];
 const PLAYED_LIMIT = 50;
 
@@ -28,7 +30,7 @@ async function ensureOffscreen() {
 // The offscreen document has no chrome.storage, so the volume level is persisted here.
 async function storedVolume() {
   const { volume } = await chrome.storage.local.get('volume');
-  return typeof volume === 'number' ? Math.min(1, Math.max(0, volume)) : 1;
+  return typeof volume === 'number' ? Math.min(1, Math.max(0, volume)) : DEFAULT_VOLUME;
 }
 
 async function handle(msg) {

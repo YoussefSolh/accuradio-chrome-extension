@@ -96,7 +96,7 @@ test('service worker restart while audio plays: state recovers from the offscree
 
 test('idle state carries the default volume', async ({ context, extensionId }) => {
   const page = await hostPage(context, extensionId);
-  expect(await state(page)).toMatchObject({ volume: 1, muted: false });
+  expect(await state(page)).toMatchObject({ volume: 0.7, muted: false });
 });
 
 test('volume and mute commands update the audio element, state and storage', async ({ api, context, extensionId }) => {
@@ -311,4 +311,25 @@ test('an untrusted playlist CDN host is not requested; the default CDN is used i
   await expectStatus(page, 'playing');
   expect(api.audioRequests.length).toBeGreaterThan(0);
   expect(api.unexpected).toEqual([]);
+});
+
+test('volume defaults to 0.7 on a fresh profile, including after the first play', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  expect((await state(page)).volume).toBe(0.7);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  expect(await state(page)).toMatchObject({ volume: 0.7, muted: false });
+});
+
+test('a stored volume of 1.0 or 0 is restored as chosen (not replaced by the default)', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  for (const stored of [1, 0]) {
+    await page.evaluate((v) => chrome.storage.local.set({ volume: v }), stored);
+    if (stored === 1) expect((await state(page)).volume).toBe(1); // idle snapshot (no player yet)
+    await send(page, { type: 'play', channel: CHANNEL });
+    await expectStatus(page, 'playing');
+    expect((await state(page)).volume).toBe(stored);
+  }
 });
