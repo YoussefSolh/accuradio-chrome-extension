@@ -16,7 +16,7 @@
 
   <div class="tabs" role="tablist" aria-label="Library">
     <button id="tab-favorites" class="tab" type="button" role="tab" aria-selected="true" aria-controls="favorites-panel">Favorites</button>
-    <button id="tab-history" class="tab" type="button" role="tab" aria-selected="false" aria-controls="history-panel" tabindex="-1">History</button>
+    <button id="tab-played" class="tab" type="button" role="tab" aria-selected="false" aria-controls="played-panel" tabindex="-1">Played songs</button>
   </div>
 
   <main class="scroll">
@@ -34,10 +34,10 @@
       </section>
     </div>
 
-    <div id="history-panel" role="tabpanel" aria-labelledby="tab-history" hidden>
-      <p id="history-empty" class="empty">Nothing played yet</p>
-      <div id="history"></div>
-      <button id="clear-history" class="ghost" type="button" hidden>Clear history</button>
+    <div id="played-panel" role="tabpanel" aria-labelledby="tab-played" hidden>
+      <p id="played-empty" class="empty">Nothing played yet</p>
+      <div id="played"></div>
+      <button id="clear-played" class="ghost" type="button" hidden>Clear played songs</button>
     </div>
   </main>
 

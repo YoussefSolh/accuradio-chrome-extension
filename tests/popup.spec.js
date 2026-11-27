@@ -265,31 +265,31 @@ test('volume level persists across popup close and reopen', async ({ api, contex
   await expect(second.locator('#volume')).toHaveValue('30');
 });
 
-// ---- History tab ----
+// ---- Played songs tab ----
 const entry = (n, minutesAgo, extra = {}) => ({
   channelId: `chan-${n}`, andoid: 700 + n, channelTitle: n === 1 ? 'Twang' : 'Bluegrass', channelArt: null,
   title: `Old song ${n}`, artist: `Old artist ${n}`, artUrl: null, playedAt: Date.now() - minutesAgo * 60000, ...extra,
 });
-const seedHistory = (popup, entries) => popup.evaluate((h) => chrome.storage.local.set({ history: h }), entries);
+const seedPlayed = (popup, entries) => popup.evaluate((h) => chrome.storage.local.set({ playedSongs: h }), entries);
 
 test('tabs: Favorites selected by default, arrow keys/Home/End move selection and panels', async ({ api, context, extensionId }) => {
   loggedIn(api);
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('[role=tablist]')).toBeVisible();
   const fav = popup.locator('#tab-favorites');
-  const hist = popup.locator('#tab-history');
+  const hist = popup.locator('#tab-played');
   await expect(fav).toHaveAttribute('role', 'tab');
   await expect(fav).toHaveAttribute('aria-selected', 'true');
   await expect(hist).toHaveAttribute('aria-selected', 'false');
   await expect(popup.locator('#favorites-section')).toBeVisible();
-  await expect(popup.locator('#history-panel')).toBeHidden();
-  await expect(popup.locator('#history-panel')).toHaveAttribute('role', 'tabpanel');
+  await expect(popup.locator('#played-panel')).toBeHidden();
+  await expect(popup.locator('#played-panel')).toHaveAttribute('role', 'tabpanel');
 
   await fav.focus();
   await popup.keyboard.press('ArrowRight');
   await expect(hist).toHaveAttribute('aria-selected', 'true');
   await expect(hist).toBeFocused();
-  await expect(popup.locator('#history-panel')).toBeVisible();
+  await expect(popup.locator('#played-panel')).toBeVisible();
   await expect(popup.locator('#favorites-section')).toBeHidden();
   await popup.keyboard.press('ArrowRight'); // wraps
   await expect(fav).toHaveAttribute('aria-selected', 'true');
@@ -304,34 +304,34 @@ test('tabs: Favorites selected by default, arrow keys/Home/End move selection an
 test('the selected tab persists across popup opens', async ({ api, context, extensionId }) => {
   loggedIn(api);
   const first = await openPopup(context, extensionId);
-  await first.locator('#tab-history').click();
-  await expect(first.locator('#tab-history')).toHaveAttribute('aria-selected', 'true');
+  await first.locator('#tab-played').click();
+  await expect(first.locator('#tab-played')).toHaveAttribute('aria-selected', 'true');
   await first.close();
   const second = await openPopup(context, extensionId);
-  await expect(second.locator('#tab-history')).toHaveAttribute('aria-selected', 'true');
-  await expect(second.locator('#history-panel')).toBeVisible();
+  await expect(second.locator('#tab-played')).toHaveAttribute('aria-selected', 'true');
+  await expect(second.locator('#played-panel')).toBeVisible();
   await second.locator('#tab-favorites').click();
   await second.close();
   const third = await openPopup(context, extensionId);
   await expect(third.locator('#tab-favorites')).toHaveAttribute('aria-selected', 'true');
 });
 
-test('history: empty state, no clear button', async ({ api, context, extensionId }) => {
+test('played songs: empty state, no clear button', async ({ api, context, extensionId }) => {
   loggedIn(api);
   const popup = await openPopup(context, extensionId);
-  await popup.locator('#tab-history').click();
-  await expect(popup.locator('#history-empty')).toHaveText('Nothing played yet');
-  await expect(popup.locator('#clear-history')).toBeHidden();
-  await expect(popup.locator('#history .history-item')).toHaveCount(0);
+  await popup.locator('#tab-played').click();
+  await expect(popup.locator('#played-empty')).toHaveText('Nothing played yet');
+  await expect(popup.locator('#clear-played')).toBeHidden();
+  await expect(popup.locator('#played .played-item')).toHaveCount(0);
 });
 
-test('history: rows show title, artist, channel and relative time, newest first; visible when logged out', async ({ api, context, extensionId }) => {
+test('played songs: rows show title, artist, channel and relative time, newest first; visible when logged out', async ({ api, context, extensionId }) => {
   api.loggedIn = false;
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('#state-logged-out')).toBeVisible();
-  await seedHistory(popup, [entry(1, 5), entry(2, 120)]);
-  await popup.locator('#tab-history').click();
-  const rows = popup.locator('#history .history-item');
+  await seedPlayed(popup, [entry(1, 5), entry(2, 120)]);
+  await popup.locator('#tab-played').click();
+  const rows = popup.locator('#played .played-item');
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText('Old song 1');
   await expect(rows.nth(0)).toContainText('Old artist 1');
@@ -339,40 +339,40 @@ test('history: rows show title, artist, channel and relative time, newest first;
   await expect(rows.nth(0)).toContainText('5 min ago');
   await expect(rows.nth(1)).toContainText('Old song 2');
   await expect(rows.nth(1)).toContainText('2 h ago');
-  await expect(popup.locator('#history-empty')).toBeHidden();
-  await expect(popup.locator('#clear-history')).toBeVisible();
+  await expect(popup.locator('#played-empty')).toBeHidden();
+  await expect(popup.locator('#clear-played')).toBeVisible();
 });
 
-test('history: clicking a row replays that channel', async ({ api, context, extensionId }) => {
+test('played songs: clicking a row replays that channel', async ({ api, context, extensionId }) => {
   loggedIn(api);
   api.playlist = [rawSong('a')];
   const popup = await openPopup(context, extensionId);
-  await seedHistory(popup, [entry(1, 1), entry(2, 9)]);
-  await popup.locator('#tab-history').click();
-  await popup.locator('#history .history-item', { hasText: 'Old song 2' }).click();
+  await seedPlayed(popup, [entry(1, 1), entry(2, 9)]);
+  await popup.locator('#tab-played').click();
+  await popup.locator('#played .played-item', { hasText: 'Old song 2' }).click();
   await expect(popup.locator('#np-channel')).toHaveText('Bluegrass');
   await expect(popup.locator('#np-title')).toHaveText('Song a');
   expect(api.playlistRequests[0]).toContain('chan-2');
   expect(api.playlistRequests[0]).toContain('ando=702');
 });
 
-test('history: a newly played track appears live, and Clear history empties the list', async ({ api, context, extensionId }) => {
+test('played songs: a newly played track appears live, and Clear played songs empties the list', async ({ api, context, extensionId }) => {
   loggedIn(api);
   api.playlist = [rawSong('a')];
   const popup = await openPopup(context, extensionId);
-  await popup.locator('#tab-history').click();
-  await expect(popup.locator('#history-empty')).toBeVisible();
+  await popup.locator('#tab-played').click();
+  await expect(popup.locator('#played-empty')).toBeVisible();
   await popup.locator('#tab-favorites').click();
   await popup.locator('button.channel', { hasText: 'Twang' }).click();
   await expect(popup.locator('#np-title')).toHaveText('Song a');
-  await popup.locator('#tab-history').click();
-  await expect(popup.locator('#history .history-item')).toHaveCount(1);
-  await expect(popup.locator('#history .history-item')).toContainText('Song a');
-  await expect(popup.locator('#history .history-item')).toContainText('just now');
-  await popup.locator('#clear-history').click();
-  await expect(popup.locator('#history .history-item')).toHaveCount(0);
-  await expect(popup.locator('#history-empty')).toHaveText('Nothing played yet');
-  expect(await popup.evaluate(async () => (await chrome.storage.local.get('history')).history)).toEqual([]);
+  await popup.locator('#tab-played').click();
+  await expect(popup.locator('#played .played-item')).toHaveCount(1);
+  await expect(popup.locator('#played .played-item')).toContainText('Song a');
+  await expect(popup.locator('#played .played-item')).toContainText('just now');
+  await popup.locator('#clear-played').click();
+  await expect(popup.locator('#played .played-item')).toHaveCount(0);
+  await expect(popup.locator('#played-empty')).toHaveText('Nothing played yet');
+  expect(await popup.evaluate(async () => (await chrome.storage.local.get('playedSongs')).playedSongs)).toEqual([]);
 });
 
 test('now-playing: current channel is highlighted, equalizer class only while playing, spinner hidden once a track plays', async ({ api, context, extensionId }) => {
@@ -417,4 +417,31 @@ test('art loads without CDN host permissions (element-based image loading)', asy
 test('manifest requests host access to www.accuradio.com only', async () => {
   const manifest = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'extension', 'manifest.json'), 'utf8'));
   expect(manifest.host_permissions).toEqual(['https://www.accuradio.com/*']);
+});
+
+test('the tab is labelled "Played songs" and the old History names are free', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#tab-played')).toHaveText('Played songs');
+  await popup.locator('#tab-played').click();
+  await expect(popup.locator('#clear-played')).toBeHidden();
+  await expect(popup.locator('#tab-history, #history, #history-empty, #clear-history')).toHaveCount(0);
+});
+
+test('an old stored activeTab "history" falls back to Favorites', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  const first = await openPopup(context, extensionId);
+  await first.evaluate(() => chrome.storage.local.set({ activeTab: 'history' }));
+  await first.close();
+  const second = await openPopup(context, extensionId);
+  await expect(second.locator('#tab-favorites')).toHaveAttribute('aria-selected', 'true');
+  await expect(second.locator('#favorites-section')).toBeVisible();
+});
+
+test('Clear played songs button text', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  const popup = await openPopup(context, extensionId);
+  await seedPlayed(popup, [entry(1, 5)]);
+  await popup.locator('#tab-played').click();
+  await expect(popup.locator('#clear-played')).toHaveText('Clear played songs');
 });

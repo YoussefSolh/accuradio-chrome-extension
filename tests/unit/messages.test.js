@@ -17,7 +17,7 @@ const entry = {
 };
 
 test('validateMessage: payload-free commands', () => {
-  for (const type of ['getState', 'pause', 'resume', 'next', 'clearHistory']) assert.equal(validateMessage({ type }), true);
+  for (const type of ['getState', 'pause', 'resume', 'next', 'clearPlayed']) assert.equal(validateMessage({ type }), true);
   assert.equal(validateMessage({ type: 'bogus' }), false);
   assert.equal(validateMessage(null), false);
   assert.equal(validateMessage('play'), false);
@@ -40,7 +40,7 @@ test('validateMessage: volume needs a finite number, mute a boolean', () => {
   for (const bad of [1, 'true', undefined]) assert.equal(validateMessage({ type: 'mute', muted: bad }), false);
 });
 
-test('validateMessage: record needs a well-formed history entry', () => {
+test('validateMessage: record needs a well-formed played-song entry', () => {
   assert.equal(validateMessage({ type: 'record', entry }), true);
   for (const bad of [undefined, {}, { ...entry, title: 1 }, { ...entry, playedAt: 'now' }, { ...entry, channelId: '' },
     { ...entry, artUrl: 'javascript:1' }, { ...entry, channelArt: 5 }]) {

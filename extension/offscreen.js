@@ -7,7 +7,7 @@ const MAX_TRACK_FAILURES = 3;
 
 const audio = new Audio(); // no crossOrigin: the CDN files carry no CORS headers
 let state = { status: 'idle', channel: null, track: null, error: null, volume: audio.volume, muted: audio.muted };
-let recordedTrack = null; // the track already sent to the history, so pause/resume does not re-record it
+let recordedTrack = null; // the track already sent to the played songs, so pause/resume does not re-record it
 let queue = [];
 let generation = 0; // bumped on every play/next so stale async results are ignored
 let failures = 0;
@@ -106,7 +106,7 @@ function skip() {
   return playNext();
 }
 
-function recordHistory() {
+function recordPlayed() {
   const { channel, track } = state;
   if (!channel || !track || recordedTrack === track) return;
   recordedTrack = track;
@@ -135,7 +135,7 @@ audio.addEventListener('playing', () => {
   if (holding || audio.paused || !sourceIsCurrent()) return;
   failures = 0;
   setState({ status: 'playing', error: null });
-  recordHistory();
+  recordPlayed();
 });
 
 audio.addEventListener('ended', () => {

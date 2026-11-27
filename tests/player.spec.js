@@ -286,8 +286,8 @@ test('malformed commands are ignored and answered with the current state', async
   expect(await send(page, { type: 'mute', muted: 'yes' })).toMatchObject({ muted: false });
 
   await send(page, { type: 'record', entry: { title: 'bogus' } });
-  await send(page, { type: 'clearHistory' }); // a round trip through the worker queue
-  const stored = await page.evaluate(async () => (await chrome.storage.local.get('history')).history || []);
+  await send(page, { type: 'clearPlayed' }); // a round trip through the worker queue
+  const stored = await page.evaluate(async () => (await chrome.storage.local.get('playedSongs')).playedSongs || []);
   expect(stored.some((e) => e.title === 'bogus')).toBe(false);
 });
 

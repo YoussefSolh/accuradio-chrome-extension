@@ -1,7 +1,7 @@
 const LOGIN_URL = 'https://www.accuradio.com/log-in';
 const OFFLINE_MESSAGE = 'You appear to be offline. Connect to the internet and try again.';
 const UNAVAILABLE_MESSAGE = 'AccuRadio did not respond as expected. Try again later.';
-const TABS = ['favorites', 'history'];
+const TABS = ['favorites', 'played'];
 
 const client = AccuRadio.createClient((url, init) => fetch(url, init));
 const $ = (id) => document.getElementById(id);
@@ -10,7 +10,7 @@ let playerState = { status: 'idle', channel: null, track: null, error: null, vol
 let apiError = null;
 let loadId = 0;
 let sliding = false;
-let history = [];
+let played = [];
 
 function renderError() {
   const message = (playerState.status === 'error' && playerState.error && playerState.error.message) || apiError;
@@ -161,17 +161,17 @@ function relativeTime(ts, now = Date.now()) {
   return `${Math.floor(hours / 24)} d ago`;
 }
 
-function renderHistory() {
-  const list = $('history');
+function renderPlayed() {
+  const list = $('played');
   list.replaceChildren();
   const now = Date.now();
-  for (const entry of history) {
+  for (const entry of played) {
     const row = document.createElement('button');
     row.type = 'button';
-    row.className = 'history-item';
+    row.className = 'played-item';
     row.dataset.channelId = entry.channelId;
     const text = document.createElement('span');
-    text.className = 'history-text';
+    text.className = 'played-text';
     for (const [cls, value] of [
       ['h-title', entry.title],
       ['h-artist', entry.artist],
@@ -188,8 +188,8 @@ function renderHistory() {
     }));
     list.append(row);
   }
-  $('history-empty').hidden = history.length > 0;
-  $('clear-history').hidden = history.length === 0;
+  $('played-empty').hidden = played.length > 0;
+  $('clear-played').hidden = played.length === 0;
 }
 
 function selectTab(name, { focus = false, save = true } = {}) {
@@ -201,7 +201,7 @@ function selectTab(name, { focus = false, save = true } = {}) {
     $(`${tab}-panel`).hidden = !selected;
     if (selected && focus) button.focus();
   }
-  if (name === 'history') renderHistory();
+  if (name === 'played') renderPlayed();
   if (save) chrome.storage.local.set({ activeTab: name }).catch(() => {});
 }
 
@@ -210,7 +210,7 @@ function currentTab() {
 }
 
 $('tab-favorites').addEventListener('click', () => selectTab('favorites'));
-$('tab-history').addEventListener('click', () => selectTab('history'));
+$('tab-played').addEventListener('click', () => selectTab('played'));
 document.querySelector('[role=tablist]').addEventListener('keydown', (event) => {
   const index = TABS.indexOf(currentTab());
   const target = {
@@ -224,26 +224,26 @@ document.querySelector('[role=tablist]').addEventListener('keydown', (event) => 
   selectTab(TABS[target], { focus: true });
 });
 
-// Cleared through the service worker so it is ordered with pending history writes.
-$('clear-history').addEventListener('click', () => command({ type: 'clearHistory' }));
+// Cleared through the service worker so it is ordered with pending played-song writes.
+$('clear-played').addEventListener('click', () => command({ type: 'clearPlayed' }));
 
 async function loadLocalState() {
   let stored = {};
   try {
-    stored = await chrome.storage.local.get(['history', 'activeTab']);
+    stored = await chrome.storage.local.get(['playedSongs', 'activeTab']);
   } catch {
     // storage unavailable: fall back to defaults
   }
-  history = Array.isArray(stored.history) ? stored.history : [];
+  played = Array.isArray(stored.playedSongs) ? stored.playedSongs : [];
   selectTab(TABS.includes(stored.activeTab) ? stored.activeTab : 'favorites', { save: false });
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== 'local' || !changes.history) return;
-  history = Array.isArray(changes.history.newValue) ? changes.history.newValue : [];
-  renderHistory();
+  if (area !== 'local' || !changes.playedSongs) return;
+  played = Array.isArray(changes.playedSongs.newValue) ? changes.playedSongs.newValue : [];
+  renderPlayed();
 });
-setInterval(() => { if (currentTab() === 'history') renderHistory(); }, 30000);
+setInterval(() => { if (currentTab() === 'played') renderPlayed(); }, 30000);
 
 async function loadAccount() {
   const mine = ++loadId;

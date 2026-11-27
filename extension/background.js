@@ -4,7 +4,7 @@ importScripts('lib/messages.js');
 
 const IDLE_STATE = { status: 'idle', channel: null, track: null, error: null, volume: 1, muted: false };
 const COMMANDS = ['getState', 'play', 'pause', 'resume', 'next', 'volume', 'mute'];
-const HISTORY_LIMIT = 50;
+const PLAYED_LIMIT = 50;
 
 let creating = null;
 
@@ -64,29 +64,37 @@ function enqueueCommand(msg) {
   return result;
 }
 
-// History is written here (not by the popup, which may be closed, and not by the offscreen
+// Played songs are written here (not by the popup, which may be closed, and not by the offscreen
 // document, which has no chrome.storage). Writes are serialized so rapid records cannot interleave.
-let historyQueue = Promise.resolve();
-
-function record(entry) {
-  historyQueue = historyQueue.then(async () => {
-    const { history = [] } = await chrome.storage.local.get('history');
-    const last = history[0];
-    if (last && last.channelId === entry.channelId && last.title === entry.title && last.artist === entry.artist) return;
-    await chrome.storage.local.set({ history: [entry, ...history].slice(0, HISTORY_LIMIT) });
-  }).catch(() => {});
-  return historyQueue;
+// The list used to live under the 'history' key; move it once to 'playedSongs' (never over existing data).
+async function migrateLegacyHistory() {
+  const { history, playedSongs } = await chrome.storage.local.get(['history', 'playedSongs']);
+  if (history === undefined) return;
+  if (playedSongs === undefined && Array.isArray(history)) await chrome.storage.local.set({ playedSongs: history });
+  await chrome.storage.local.remove('history');
 }
 
-function clearHistory() {
-  historyQueue = historyQueue.then(() => chrome.storage.local.set({ history: [] })).catch(() => {});
-  return historyQueue;
+let playedQueue = migrateLegacyHistory().catch(() => {});
+
+function record(entry) {
+  playedQueue = playedQueue.then(async () => {
+    const { playedSongs: played = [] } = await chrome.storage.local.get('playedSongs');
+    const last = played[0];
+    if (last && last.channelId === entry.channelId && last.title === entry.title && last.artist === entry.artist) return;
+    await chrome.storage.local.set({ playedSongs: [entry, ...played].slice(0, PLAYED_LIMIT) });
+  }).catch(() => {});
+  return playedQueue;
+}
+
+function clearPlayed() {
+  playedQueue = playedQueue.then(() => chrome.storage.local.set({ playedSongs: [] })).catch(() => {});
+  return playedQueue;
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.target || !Messages.isTrustedSender(sender, chrome.runtime.id)) return;
-  if (msg.type === 'record' || msg.type === 'clearHistory') {
-    const write = msg.type === 'clearHistory' ? clearHistory() : Messages.validateMessage(msg) ? record(msg.entry) : Promise.resolve();
+  if (msg.type === 'record' || msg.type === 'clearPlayed') {
+    const write = msg.type === 'clearPlayed' ? clearPlayed() : Messages.validateMessage(msg) ? record(msg.entry) : Promise.resolve();
     write.then(() => sendResponse());
     return true;
   }

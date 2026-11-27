@@ -78,15 +78,15 @@ button { font: inherit; color: inherit; }
 #open-login:hover { background: var(--primary-hi); }
 #open-login:disabled { cursor: not-allowed; opacity: 0.6; }
 
-/* art tiles (shared by favorites and history) */
+/* art tiles (shared by favorites and played songs) */
 .tile { position: relative; flex: none; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; background: hsl(var(--hue, 300), 38%, 30%); }
 .tile::before { content: attr(data-initial); position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255, 255, 255, 0.92); font-size: 19px; font-weight: 800; }
 .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 /* favorites */
 #favorites { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-button.channel, .history-item { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px; border: 1px solid transparent; border-radius: 12px; background: var(--panel); text-align: left; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
-button.channel:hover, .history-item:hover { background: var(--raise); }
+button.channel, .played-item { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px; border: 1px solid transparent; border-radius: 12px; background: var(--panel); text-align: left; cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+button.channel:hover, .played-item:hover { background: var(--raise); }
 button.channel > span:last-child { min-width: 0; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 button.channel.current { border-color: var(--accent); background: linear-gradient(180deg, rgba(227, 134, 241, 0.18), rgba(227, 134, 241, 0.06)), var(--panel); }
 
@@ -99,11 +99,11 @@ button.channel.current { border-color: var(--accent); background: linear-gradien
 .playing .eq i:nth-child(3) { animation-delay: -0.6s; animation-duration: 1.05s; }
 @keyframes eq { 0%, 100% { height: 5px; } 50% { height: 22px; } }
 
-/* history */
-#history { display: flex; flex-direction: column; gap: 6px; }
-.history-item { width: 100%; }
-.history-text { flex: 1; min-width: 0; }
-.history-text > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* played songs */
+#played { display: flex; flex-direction: column; gap: 6px; }
+.played-item { width: 100%; }
+.played-text { flex: 1; min-width: 0; }
+.played-text > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .h-title { font-weight: 600; }
 .h-artist, .h-meta { font-size: 12px; color: var(--muted); }
 .ghost { display: block; margin: 12px auto 0; padding: 7px 16px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
