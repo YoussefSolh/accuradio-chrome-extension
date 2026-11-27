@@ -8,10 +8,34 @@
 <body>
   <main>
     <h1>AccuRadio</h1>
-    <p>Log in on accuradio.com. Your password is entered on the AccuRadio site, never in this extension.</p>
-    <button id="login-button" type="button">Log in</button>
-    <p id="error-message" role="alert" hidden>You appear to be offline. Connect to the internet and try again.</p>
+
+    <p id="error-message" role="alert" hidden></p>
+
+    <section id="state-logged-out" hidden>
+      <p>You are not logged in. Log in on accuradio.com, then reopen this popup to see your favorite channels. Your password is entered on the AccuRadio site, never in this extension.</p>
+      <button id="open-login" type="button">Log in</button>
+    </section>
+
+    <section id="now-playing" hidden>
+      <img id="np-art" alt="" referrerpolicy="no-referrer" hidden>
+      <div class="np-text">
+        <div id="np-title"></div>
+        <div id="np-artist"></div>
+        <div id="np-channel"></div>
+      </div>
+      <div class="controls">
+        <button id="btn-playpause" type="button">Pause</button>
+        <button id="btn-next" type="button">Next</button>
+      </div>
+    </section>
+
+    <section id="favorites-section" hidden>
+      <h2>Favorites</h2>
+      <p id="favorites-empty" hidden>You have no favorite channels yet.</p>
+      <div id="favorites"></div>
+    </section>
   </main>
+  <script src="lib/accuradio.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

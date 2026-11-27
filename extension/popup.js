@@ -1,10 +1,104 @@
 const LOGIN_URL = 'https://www.accuradio.com/log-in';
-const loginButton = document.getElementById('login-button');
-const errorMessage = document.getElementById('error-message');
+const OFFLINE_MESSAGE = 'You appear to be offline. Connect to the internet and try again.';
+const UNAVAILABLE_MESSAGE = 'AccuRadio did not respond as expected. Try again later.';
 
-function updateOnlineState() {
-  errorMessage.hidden = navigator.onLine;
-  loginButton.disabled = !navigator.onLine;
+const client = AccuRadio.createClient((url, init) => fetch(url, init));
+const $ = (id) => document.getElementById(id);
+
+let playerState = { status: 'idle', channel: null, track: null, error: null };
+let apiError = null;
+let loadId = 0;
+
+function renderError() {
+  const message = (playerState.status === 'error' && playerState.error && playerState.error.message) || apiError;
+  $('error-message').textContent = message || '';
+  $('error-message').hidden = !message;
+}
+
+function renderPlayer() {
+  const { status, channel, track } = playerState;
+  const active = status === 'loading' || status === 'playing' || status === 'paused';
+  $('now-playing').hidden = !active;
+  if (active) {
+    $('np-title').textContent = track ? track.title : 'Loading...';
+    $('np-artist').textContent = track ? track.artist : '';
+    $('np-channel').textContent = channel ? channel.title : '';
+    const art = $('np-art');
+    if (track && track.artUrl) art.src = track.artUrl;
+    else art.removeAttribute('src');
+    art.hidden = !(track && track.artUrl);
+    $('btn-playpause').textContent = status === 'paused' ? 'Play' : 'Pause';
+  }
+  for (const button of document.querySelectorAll('button.channel')) {
+    button.classList.toggle('current', active && !!channel && button.dataset.channelId === channel.id);
+  }
+  renderError();
+}
+
+function setPlayerState(state) {
+  if (state && state.status) playerState = state;
+  renderPlayer();
+}
+
+async function command(msg) {
+  try {
+    setPlayerState(await chrome.runtime.sendMessage(msg));
+  } catch {
+    apiError = UNAVAILABLE_MESSAGE;
+    renderError();
+  }
+}
+
+function renderFavorites(channels) {
+  const list = $('favorites');
+  list.replaceChildren();
+  for (const channel of channels) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'channel';
+    button.dataset.channelId = channel.id;
+    const img = document.createElement('img');
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    img.src = channel.art;
+    const label = document.createElement('span');
+    label.textContent = channel.title;
+    button.append(img, label);
+    button.addEventListener('click', () => {
+      setPlayerState({ status: 'loading', channel, track: null, error: null });
+      command({ type: 'play', channel });
+    });
+    list.append(button);
+  }
+  $('favorites-empty').hidden = channels.length > 0;
+  $('favorites-section').hidden = false;
+}
+
+async function loadAccount() {
+  const mine = ++loadId;
+  apiError = null;
+  $('state-logged-out').hidden = true;
+  $('favorites-section').hidden = true;
+  if (!navigator.onLine) {
+    apiError = OFFLINE_MESSAGE;
+    renderError();
+    return;
+  }
+  try {
+    const { loggedIn } = await client.getUserStatus();
+    if (mine !== loadId) return;
+    if (!loggedIn) {
+      $('state-logged-out').hidden = false;
+    } else {
+      const channels = await client.getFavorites();
+      if (mine !== loadId) return;
+      renderFavorites(channels);
+    }
+  } catch (err) {
+    if (mine !== loadId) return;
+    apiError = err instanceof AccuRadio.ApiError ? UNAVAILABLE_MESSAGE : OFFLINE_MESSAGE;
+  }
+  renderError();
 }
 
 let opening = false;
@@ -29,7 +123,20 @@ async function focusOrCreateLoginTab() {
   }
 }
 
-loginButton.addEventListener('click', openLogin);
-window.addEventListener('online', updateOnlineState);
-window.addEventListener('offline', updateOnlineState);
-updateOnlineState();
+$('open-login').addEventListener('click', openLogin);
+$('btn-playpause').addEventListener('click', () =>
+  command({ type: playerState.status === 'paused' ? 'resume' : 'pause' }));
+$('btn-next').addEventListener('click', () => command({ type: 'next' }));
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg && msg.type === 'state') setPlayerState(msg.state);
+});
+window.addEventListener('online', loadAccount);
+window.addEventListener('offline', () => {
+  ++loadId;
+  apiError = OFFLINE_MESSAGE;
+  renderError();
+});
+
+command({ type: 'getState' });
+loadAccount();

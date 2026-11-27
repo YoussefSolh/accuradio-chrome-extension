@@ -1,5 +1,20 @@
-body { width: 400px; min-height: 600px; margin: 0; font-family: system-ui, sans-serif; }
-main { padding: 24px; text-align: center; }
-#login-button { padding: 10px 28px; font-size: 16px; cursor: pointer; }
-#login-button:disabled { cursor: not-allowed; }
-#error-message { color: #b00020; }
+body { width: 400px; margin: 0; font-family: system-ui, sans-serif; }
+main { padding: 16px 24px 24px; }
+h1 { font-size: 20px; margin: 0 0 12px; text-align: center; }
+h2 { font-size: 14px; margin: 16px 0 8px; }
+[hidden] { display: none !important; }
+#state-logged-out { text-align: center; }
+#open-login { padding: 10px 28px; font-size: 16px; cursor: pointer; }
+#open-login:disabled { cursor: not-allowed; }
+#error-message { color: #b00020; text-align: center; }
+#now-playing { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 8px; }
+#np-art { width: 72px; height: 72px; object-fit: cover; border-radius: 4px; }
+.np-text { flex: 1; min-width: 0; }
+#np-title { font-weight: 600; }
+#np-channel { font-size: 12px; color: #555; }
+.controls { width: 100%; display: flex; gap: 8px; }
+.controls button { flex: 1; padding: 8px; font-size: 15px; cursor: pointer; }
+#favorites { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+button.channel { display: flex; align-items: center; gap: 8px; padding: 6px; text-align: left; cursor: pointer; border: 1px solid #ccc; border-radius: 4px; background: #fff; }
+button.channel img { width: 36px; height: 36px; object-fit: cover; border-radius: 3px; }
+button.channel.current { border-color: #1a73e8; background: #e8f0fe; }
