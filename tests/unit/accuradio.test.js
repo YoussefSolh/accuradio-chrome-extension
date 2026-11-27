@@ -1,0 +1,136 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  createClient, trackAudioUrl, trackArtUrl, isAd, DailyLimitError, ApiError,
+} = require('../../extension/lib/accuradio.js');
+
+// Recorded-shape fixtures (see docs/superpowers/specs/recon-accuradio-api.md). The API answers
+// with content-type text/html, so fakes return the JSON as text.
+const song = (name, extra = {}) => ({
+  _id: { $oid: `id-${name}` },
+  title: `Song ${name}`,
+  track_artist: `Artist ${name}`,
+  duration: 260.5,
+  fn: `twang/${name}`,
+  primary: 'https://d1qg6pckcqcdk0.cloudfront.net/',
+  secondary: 'https://accuradiom4a32.accuradio1.netdna-cdn.com/',
+  album: { title: `Album ${name}`, cdcover: `/covers/a-f/${name}.JPG`, year: 2020 },
+  ...extra,
+});
+const ad = (extra = {}) => ({
+  title: 'sweeper',
+  track_artist: 'runspot',
+  ad_source: 'adswizz',
+  fn: 'https://www.accuradio.com/static/xml/blank.xml',
+  fn_as: 'https://example.invalid/vast.xml',
+  ...extra,
+});
+
+function fakeFetch(routes) {
+  const calls = [];
+  const fn = async (url, init) => {
+    calls.push({ url, init });
+    const key = Object.keys(routes).find((k) => url.includes(k));
+    if (!key) throw new Error(`unexpected fetch ${url}`);
+    const r = routes[key];
+    const body = typeof r.body === 'string' ? r.body : JSON.stringify(r.body);
+    return { ok: (r.status ?? 200) < 400, status: r.status ?? 200, text: async () => body };
+  };
+  fn.calls = calls;
+  return fn;
+}
+
+test('getUserStatus: anonymous response is loggedIn false', async () => {
+  const f = fakeFetch({ '/listener/user-status/': { body: { logged_in: false } } });
+  assert.deepEqual(await createClient(f).getUserStatus(), { loggedIn: false });
+  assert.equal(f.calls[0].url, 'https://www.accuradio.com/listener/user-status/');
+  assert.equal(f.calls[0].init.credentials, 'include');
+});
+
+test('getUserStatus: logged-in response is loggedIn true', async () => {
+  const f = fakeFetch({ '/listener/user-status/': { body: { logged_in: true, username: 'x', unique_id: 'u' } } });
+  assert.deepEqual(await createClient(f).getUserStatus(), { loggedIn: true });
+});
+
+test('getUserStatus: non-JSON or HTTP error throws ApiError', async () => {
+  await assert.rejects(
+    createClient(fakeFetch({ '/user-status/': { body: '<html>shell</html>' } })).getUserStatus(), ApiError);
+  await assert.rejects(
+    createClient(fakeFetch({ '/user-status/': { status: 500, body: '{}' } })).getUserStatus(), ApiError);
+});
+
+test('getFavorites maps channels to {id, andoid, title, art}', async () => {
+  const f = fakeFetch({
+    '/c/m/json/favorites/': {
+      body: {
+        status: 'ok',
+        channels: [
+          { _id: { $oid: '5881365fab53e36031dbead9' }, oldid: 4605, andoid: 769, name: 'Five-Star Radio', description: 'd' },
+          { _id: { $oid: 'abc' }, oldid: 12, andoid: 779, name: 'Twang' },
+        ],
+      },
+    },
+  });
+  const channels = await createClient(f).getFavorites();
+  assert.deepEqual(channels, [
+    { id: '5881365fab53e36031dbead9', andoid: 769, title: 'Five-Star Radio', art: 'https://images.accuradio.com/tiles/default/4605.jpg' },
+    { id: 'abc', andoid: 779, title: 'Twang', art: 'https://images.accuradio.com/tiles/default/12.jpg' },
+  ]);
+  assert.equal(f.calls[0].init.credentials, 'include');
+});
+
+test('getFavorites: missing channels array yields []; bad status throws ApiError', async () => {
+  assert.deepEqual(await createClient(fakeFetch({ '/favorites/': { body: { status: 'ok' } } })).getFavorites(), []);
+  await assert.rejects(createClient(fakeFetch({ '/favorites/': { body: { status: 'error' } } })).getFavorites(), ApiError);
+});
+
+test('getPlaylist filters ad placeholders and maps tracks', async () => {
+  const f = fakeFetch({ '/playlist/json/': { body: [ad(), song('one'), ad({ ad_source: 'runspot', fn_as: undefined }), song('two')] } });
+  const tracks = await createClient(f).getPlaylist({ id: 'chan1', andoid: 779, title: 'Twang' });
+  assert.equal(f.calls[0].url, 'https://www.accuradio.com/playlist/json/chan1/?ando=779');
+  assert.equal(f.calls[0].init.credentials, 'include');
+  assert.deepEqual(tracks.map((t) => t.title), ['Song one', 'Song two']);
+  assert.deepEqual(tracks[0], {
+    title: 'Song one',
+    artist: 'Artist one',
+    album: 'Album one',
+    duration: 260.5,
+    audioUrl: 'https://d1qg6pckcqcdk0.cloudfront.net/twang/one.m4a',
+    artUrl: 'https://cdn.accuradio.com/static/images/covers300/covers/a-f/one.jpg',
+  });
+});
+
+test('getPlaylist: exceeded_daily_limits throws DailyLimitError', async () => {
+  const f = fakeFetch({ '/playlist/json/': { body: { status: 'error', reason: 'exceeded_daily_limits' } } });
+  const err = await createClient(f).getPlaylist({ id: 'c', andoid: 1 }).catch((e) => e);
+  assert.ok(err instanceof DailyLimitError);
+  assert.ok(err instanceof ApiError);
+});
+
+test('getPlaylist: other error reasons throw ApiError carrying the reason', async () => {
+  const f = fakeFetch({ '/playlist/json/': { body: { status: 'error', reason: 'not_enough_songs' } } });
+  const err = await createClient(f).getPlaylist({ id: 'c', andoid: 1 }).catch((e) => e);
+  assert.ok(err instanceof ApiError);
+  assert.ok(!(err instanceof DailyLimitError));
+  assert.equal(err.reason, 'not_enough_songs');
+});
+
+test('getPlaylist: a playlist of only ads yields []', async () => {
+  const f = fakeFetch({ '/playlist/json/': { body: [ad(), ad()] } });
+  assert.deepEqual(await createClient(f).getPlaylist({ id: 'c', andoid: 1 }), []);
+});
+
+test('URL builders', () => {
+  assert.equal(trackAudioUrl(song('x')), 'https://d1qg6pckcqcdk0.cloudfront.net/twang/x.m4a');
+  assert.equal(trackAudioUrl(song('x', { primary: undefined })), 'https://d1qg6pckcqcdk0.cloudfront.net/twang/x.m4a');
+  assert.equal(trackArtUrl(song('x')), 'https://cdn.accuradio.com/static/images/covers300/covers/a-f/x.jpg');
+  assert.equal(trackArtUrl(song('x', { album: { title: 'a' } })), null);
+  assert.equal(trackArtUrl({ title: 'no album' }), null);
+});
+
+test('isAd recognises runspot/ad_source/blank.xml items and not songs', () => {
+  assert.equal(isAd(ad()), true);
+  assert.equal(isAd({ track_artist: 'runspot' }), true);
+  assert.equal(isAd({ title: 'x', fn: 'https://www.accuradio.com/static/xml/blank.xml' }), true);
+  assert.equal(isAd(song('x')), false);
+});

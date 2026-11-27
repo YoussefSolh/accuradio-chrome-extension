@@ -4,4 +4,5 @@ module.exports = defineConfig({
   timeout: 60000,
   workers: 1,
   reporter: 'list',
+  testMatch: '**/*.spec.js',
 });
