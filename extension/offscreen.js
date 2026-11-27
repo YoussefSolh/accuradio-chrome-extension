@@ -11,6 +11,22 @@ let recordedTrack = null; // the track already sent to the history, so pause/res
 let queue = [];
 let generation = 0; // bumped on every play/next so stale async results are ignored
 let failures = 0;
+let holding = false; // the user paused: nothing may start playing until they resume
+let secondaryTried = false; // the current track already fell back to its secondary CDN
+
+function clearAudio() {
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+}
+
+// Media events are queued asynchronously, so one can arrive after the state moved on (pause, a new
+// channel, Next). Only act on events from the source that belongs to the current track.
+function sourceIsCurrent() {
+  const src = audio.getAttribute('src');
+  const track = state.track;
+  return !!src && !!track && (src === track.audioUrl || src === track.secondaryUrl);
+}
 
 function setState(patch) {
   state = { ...state, ...patch };
@@ -50,8 +66,13 @@ async function playNext() {
     }
   }
   const track = queue.shift();
-  setState({ status: 'loading', track, error: null });
+  secondaryTried = false;
+  setState({ status: holding ? 'paused' : 'loading', track, error: null });
   audio.src = track.audioUrl;
+  if (!holding) startPlayback(mine);
+}
+
+function startPlayback(mine) {
   audio.play().catch((err) => {
     if (mine !== generation) return;
     if (err && err.name === 'NotAllowedError') {
@@ -62,8 +83,9 @@ async function playNext() {
 }
 
 function start(channel) {
+  holding = false;
   generation++;
-  audio.pause();
+  clearAudio();
   queue = [];
   failures = 0;
   setState({ status: 'loading', channel, track: null, error: null });
@@ -72,8 +94,10 @@ function start(channel) {
 
 function skip() {
   if (!state.channel || state.status === 'idle') return;
+  holding = false;
   generation++;
-  audio.pause();
+  clearAudio();
+  setState({ status: 'loading' });
   return playNext();
 }
 
@@ -103,28 +127,43 @@ function setVolume(value, unmute = true) {
 }
 
 audio.addEventListener('playing', () => {
+  if (holding || audio.paused || !sourceIsCurrent()) return;
   failures = 0;
   setState({ status: 'playing', error: null });
   recordHistory();
 });
 
 audio.addEventListener('ended', () => {
+  if (holding || !sourceIsCurrent()) return;
   generation++;
+  clearAudio();
   playNext();
 });
 
 audio.addEventListener('error', () => {
-  if (state.status === 'idle' || state.status === 'error' || !state.track) return;
+  if (state.status === 'idle' || state.status === 'error' || !sourceIsCurrent()) return;
+  const track = state.track;
+  if (!secondaryTried && track.secondaryUrl && audio.getAttribute('src') === track.audioUrl) {
+    secondaryTried = true;
+    audio.src = track.secondaryUrl;
+    if (!holding) startPlayback(generation);
+    return;
+  }
   if (++failures >= MAX_TRACK_FAILURES) {
     fail({ code: 'playback', message: 'This channel could not be played. Try again later.' });
   } else {
     generation++;
+    clearAudio();
     playNext();
   }
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg || msg.target !== 'offscreen') return;
+  if (!msg || msg.target !== 'offscreen' || !Messages.isTrustedSender(sender, chrome.runtime.id)) return;
+  if (!Messages.validateMessage(msg)) {
+    sendResponse(state);
+    return;
+  }
   switch (msg.type) {
     case 'play':
       if (typeof msg.volume === 'number') setVolume(msg.volume, false);
@@ -135,12 +174,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       break;
     case 'pause':
       if (state.status === 'playing' || state.status === 'loading') {
+        holding = true;
         audio.pause();
         setState({ status: 'paused' });
       }
       break;
     case 'resume':
-      if (state.status === 'paused') audio.play().catch(() => {});
+      if (state.status === 'paused') {
+        holding = false;
+        if (state.track && audio.getAttribute('src')) audio.play().catch(() => {});
+        else setState({ status: 'loading' }); // the playlist is still being fetched; it starts playing when it arrives
+      }
       break;
     case 'volume':
       setVolume(msg.value);
