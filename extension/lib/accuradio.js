@@ -45,7 +45,8 @@
   }
 
   function mapChannel(c) {
-    return { id: c._id.$oid, andoid: c.andoid, title: c.name, art: `${TILES}${c.oldid}.jpg` };
+    const tile = c.oldid || c.uoldid;
+    return { id: c._id.$oid, andoid: c.andoid, title: c.name, art: tile ? `${TILES}${tile}.jpg` : null };
   }
 
   function mapTrack(t) {

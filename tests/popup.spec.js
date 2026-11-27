@@ -74,6 +74,29 @@ test('logged in: favorites render as channel buttons', async ({ api, context, ex
   await expect(popup.locator('#error-message')).toBeHidden();
 });
 
+test('channel without art shows a colored initial tile, not a broken image', async ({ api, context, extensionId }) => {
+  api.loggedIn = true;
+  const noArt = { ...rawChannel('Zydeco', 3) };
+  delete noArt.oldid;
+  api.favorites = [noArt, rawChannel('Twang', 1)];
+  const popup = await openPopup(context, extensionId);
+  const noArtButton = popup.locator('button.channel', { hasText: 'Zydeco' });
+  await expect(noArtButton).toBeVisible();
+  await expect(noArtButton.locator('.tile')).toHaveAttribute('data-initial', 'Z');
+  await expect(noArtButton.locator('img')).toHaveCount(0);
+  expect(api.unexpected).toEqual([]);
+});
+
+test('channel art that fails to load falls back to the initial tile', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  const popup = await openPopup(context, extensionId);
+  const button = popup.locator('button.channel', { hasText: 'Twang' });
+  await expect(button.locator('img')).toHaveCount(1);
+  await button.locator('img').evaluate((img) => img.dispatchEvent(new Event('error')));
+  await expect(button.locator('img')).toHaveCount(0);
+  await expect(button.locator('.tile')).toHaveAttribute('data-initial', 'T');
+});
+
 test('clicking a channel plays it: now-playing and controls', async ({ api, context, extensionId }) => {
   loggedIn(api);
   api.playlist = [rawAd(), rawSong('a'), rawAd(), rawSong('b')];

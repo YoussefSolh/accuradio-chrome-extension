@@ -49,6 +49,28 @@ async function command(msg) {
   }
 }
 
+function tileHue(title) {
+  let h = 0;
+  for (const ch of String(title)) h = (h * 31 + ch.codePointAt(0)) % 360;
+  return h;
+}
+
+function makeTile(channel) {
+  const tile = document.createElement('span');
+  tile.className = 'tile';
+  tile.style.setProperty('--hue', tileHue(channel.title));
+  tile.dataset.initial = (String(channel.title).trim()[0] || '?').toUpperCase();
+  if (channel.art) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    img.addEventListener('error', () => img.remove());
+    img.src = channel.art;
+    tile.append(img);
+  }
+  return tile;
+}
+
 function renderFavorites(channels) {
   const list = $('favorites');
   list.replaceChildren();
@@ -57,13 +79,9 @@ function renderFavorites(channels) {
     button.type = 'button';
     button.className = 'channel';
     button.dataset.channelId = channel.id;
-    const img = document.createElement('img');
-    img.alt = '';
-    img.referrerPolicy = 'no-referrer';
-    img.src = channel.art;
     const label = document.createElement('span');
     label.textContent = channel.title;
-    button.append(img, label);
+    button.append(makeTile(channel), label);
     button.addEventListener('click', () => {
       setPlayerState({ status: 'loading', channel, track: null, error: null });
       command({ type: 'play', channel });

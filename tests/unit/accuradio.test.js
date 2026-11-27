@@ -134,3 +134,24 @@ test('isAd recognises runspot/ad_source/blank.xml items and not songs', () => {
   assert.equal(isAd({ title: 'x', fn: 'https://www.accuradio.com/static/xml/blank.xml' }), true);
   assert.equal(isAd(song('x')), false);
 });
+
+test('getFavorites art falls back oldid -> uoldid -> null (never "undefined.jpg")', async () => {
+  const f = fakeFetch({
+    '/c/m/json/favorites/': {
+      body: {
+        status: 'ok',
+        channels: [
+          { _id: { $oid: 'a' }, uoldid: 77, andoid: 1, name: 'User Made' },
+          { _id: { $oid: 'b' }, oldid: 5, uoldid: 77, andoid: 2, name: 'Both' },
+          { _id: { $oid: 'c' }, andoid: 3, name: 'Neither' },
+        ],
+      },
+    },
+  });
+  const channels = await createClient(f).getFavorites();
+  assert.deepEqual(channels.map((c) => c.art), [
+    'https://images.accuradio.com/tiles/default/77.jpg',
+    'https://images.accuradio.com/tiles/default/5.jpg',
+    null,
+  ]);
+});
