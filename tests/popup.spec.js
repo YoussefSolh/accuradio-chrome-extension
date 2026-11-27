@@ -1,5 +1,5 @@
 const { test, expect } = require('./fixtures');
-const { rawChannel, rawSong, rawAd } = require('./helpers');
+const { rawChannel, rawSong, rawAd, send } = require('./helpers');
 
 const LOGIN_URL = 'https://www.accuradio.com/log-in';
 
@@ -107,12 +107,12 @@ test('clicking a channel plays it: now-playing and controls', async ({ api, cont
   await expect(popup.locator('#np-artist')).toHaveText('Artist a');
   await expect(popup.locator('#np-channel')).toHaveText('Twang');
   await expect(popup.locator('#np-art')).toHaveAttribute('src', 'https://cdn.accuradio.com/static/images/covers300/covers/a-f/a.jpg');
-  await expect(popup.locator('#btn-playpause')).toHaveText('Pause');
+  await expect(popup.locator('#btn-playpause')).toHaveAttribute('aria-label', 'Pause');
 
   await popup.locator('#btn-playpause').click();
-  await expect(popup.locator('#btn-playpause')).toHaveText('Play');
+  await expect(popup.locator('#btn-playpause')).toHaveAttribute('aria-label', 'Play');
   await popup.locator('#btn-playpause').click();
-  await expect(popup.locator('#btn-playpause')).toHaveText('Pause');
+  await expect(popup.locator('#btn-playpause')).toHaveAttribute('aria-label', 'Pause');
 
   await popup.locator('#btn-next').click();
   await expect(popup.locator('#np-title')).toHaveText('Song b');
@@ -126,14 +126,14 @@ test('closing and reopening the popup shows the current now-playing state', asyn
   await first.locator('button.channel', { hasText: 'Bluegrass' }).click();
   await expect(first.locator('#np-title')).toHaveText('Song a');
   await first.locator('#btn-playpause').click();
-  await expect(first.locator('#btn-playpause')).toHaveText('Play');
+  await expect(first.locator('#btn-playpause')).toHaveAttribute('aria-label', 'Play');
   await first.close();
 
   const second = await openPopup(context, extensionId);
   await expect(second.locator('#now-playing')).toBeVisible();
   await expect(second.locator('#np-title')).toHaveText('Song a');
   await expect(second.locator('#np-channel')).toHaveText('Bluegrass');
-  await expect(second.locator('#btn-playpause')).toHaveText('Play');
+  await expect(second.locator('#btn-playpause')).toHaveAttribute('aria-label', 'Play');
 });
 
 test('now-playing still shows when reopened offline', async ({ api, context, extensionId }) => {
@@ -223,4 +223,170 @@ test('popup shows the unavailable error after 2 retries all fail', async ({ api,
   await expect(popup.locator('#error-message')).toBeVisible();
   await expect(popup.locator('#error-message')).toContainText(/did not respond/i);
   expect(await popup.evaluate(() => window.__sendCalls)).toBe(3);
+});
+
+test('volume: slider and mute button drive the player and reflect its state', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  api.playlist = [rawSong('a')];
+  const popup = await openPopup(context, extensionId);
+  await popup.locator('button.channel', { hasText: 'Twang' }).click();
+  await expect(popup.locator('#np-title')).toHaveText('Song a');
+  await expect(popup.locator('#volume')).toHaveValue('100');
+  await expect(popup.locator('#volume')).toHaveAttribute('aria-label', 'Volume');
+  await expect(popup.locator('#btn-mute')).toHaveAttribute('aria-label', 'Mute');
+
+  await popup.locator('#volume').fill('40');
+  await expect.poll(async () => (await send(popup, { type: 'getState' })).volume).toBe(0.4);
+
+  await popup.locator('#btn-mute').click();
+  await expect(popup.locator('#btn-mute')).toHaveAttribute('aria-label', 'Unmute');
+  expect(await send(popup, { type: 'getState' })).toMatchObject({ muted: true, volume: 0.4 });
+  await popup.locator('#btn-mute').click();
+  await expect(popup.locator('#btn-mute')).toHaveAttribute('aria-label', 'Mute');
+
+  // changes made elsewhere are reflected by the controls
+  await send(popup, { type: 'volume', value: 0.75 });
+  await expect(popup.locator('#volume')).toHaveValue('75');
+  await send(popup, { type: 'mute', muted: true });
+  await expect(popup.locator('#btn-mute')).toHaveAttribute('aria-label', 'Unmute');
+});
+
+test('volume level persists across popup close and reopen', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  api.playlist = [rawSong('a')];
+  const first = await openPopup(context, extensionId);
+  await first.locator('button.channel', { hasText: 'Twang' }).click();
+  await expect(first.locator('#np-title')).toHaveText('Song a');
+  await first.locator('#volume').fill('30');
+  await expect.poll(async () => (await send(first, { type: 'getState' })).volume).toBe(0.3);
+  await first.close();
+  const second = await openPopup(context, extensionId);
+  await expect(second.locator('#now-playing')).toBeVisible();
+  await expect(second.locator('#volume')).toHaveValue('30');
+});
+
+// ---- History tab ----
+const entry = (n, minutesAgo, extra = {}) => ({
+  channelId: `chan-${n}`, andoid: 700 + n, channelTitle: n === 1 ? 'Twang' : 'Bluegrass', channelArt: null,
+  title: `Old song ${n}`, artist: `Old artist ${n}`, artUrl: null, playedAt: Date.now() - minutesAgo * 60000, ...extra,
+});
+const seedHistory = (popup, entries) => popup.evaluate((h) => chrome.storage.local.set({ history: h }), entries);
+
+test('tabs: Favorites selected by default, arrow keys/Home/End move selection and panels', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('[role=tablist]')).toBeVisible();
+  const fav = popup.locator('#tab-favorites');
+  const hist = popup.locator('#tab-history');
+  await expect(fav).toHaveAttribute('role', 'tab');
+  await expect(fav).toHaveAttribute('aria-selected', 'true');
+  await expect(hist).toHaveAttribute('aria-selected', 'false');
+  await expect(popup.locator('#favorites-section')).toBeVisible();
+  await expect(popup.locator('#history-panel')).toBeHidden();
+  await expect(popup.locator('#history-panel')).toHaveAttribute('role', 'tabpanel');
+
+  await fav.focus();
+  await popup.keyboard.press('ArrowRight');
+  await expect(hist).toHaveAttribute('aria-selected', 'true');
+  await expect(hist).toBeFocused();
+  await expect(popup.locator('#history-panel')).toBeVisible();
+  await expect(popup.locator('#favorites-section')).toBeHidden();
+  await popup.keyboard.press('ArrowRight'); // wraps
+  await expect(fav).toHaveAttribute('aria-selected', 'true');
+  await popup.keyboard.press('End');
+  await expect(hist).toHaveAttribute('aria-selected', 'true');
+  await popup.keyboard.press('Home');
+  await expect(fav).toHaveAttribute('aria-selected', 'true');
+  await popup.keyboard.press('ArrowLeft');
+  await expect(hist).toHaveAttribute('aria-selected', 'true');
+});
+
+test('the selected tab persists across popup opens', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  const first = await openPopup(context, extensionId);
+  await first.locator('#tab-history').click();
+  await expect(first.locator('#tab-history')).toHaveAttribute('aria-selected', 'true');
+  await first.close();
+  const second = await openPopup(context, extensionId);
+  await expect(second.locator('#tab-history')).toHaveAttribute('aria-selected', 'true');
+  await expect(second.locator('#history-panel')).toBeVisible();
+  await second.locator('#tab-favorites').click();
+  await second.close();
+  const third = await openPopup(context, extensionId);
+  await expect(third.locator('#tab-favorites')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('history: empty state, no clear button', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  const popup = await openPopup(context, extensionId);
+  await popup.locator('#tab-history').click();
+  await expect(popup.locator('#history-empty')).toHaveText('Nothing played yet');
+  await expect(popup.locator('#clear-history')).toBeHidden();
+  await expect(popup.locator('#history .history-item')).toHaveCount(0);
+});
+
+test('history: rows show title, artist, channel and relative time, newest first; visible when logged out', async ({ api, context, extensionId }) => {
+  api.loggedIn = false;
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#state-logged-out')).toBeVisible();
+  await seedHistory(popup, [entry(1, 5), entry(2, 120)]);
+  await popup.locator('#tab-history').click();
+  const rows = popup.locator('#history .history-item');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('Old song 1');
+  await expect(rows.nth(0)).toContainText('Old artist 1');
+  await expect(rows.nth(0)).toContainText('Twang');
+  await expect(rows.nth(0)).toContainText('5 min ago');
+  await expect(rows.nth(1)).toContainText('Old song 2');
+  await expect(rows.nth(1)).toContainText('2 h ago');
+  await expect(popup.locator('#history-empty')).toBeHidden();
+  await expect(popup.locator('#clear-history')).toBeVisible();
+});
+
+test('history: clicking a row replays that channel', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  api.playlist = [rawSong('a')];
+  const popup = await openPopup(context, extensionId);
+  await seedHistory(popup, [entry(1, 1), entry(2, 9)]);
+  await popup.locator('#tab-history').click();
+  await popup.locator('#history .history-item', { hasText: 'Old song 2' }).click();
+  await expect(popup.locator('#np-channel')).toHaveText('Bluegrass');
+  await expect(popup.locator('#np-title')).toHaveText('Song a');
+  expect(api.playlistRequests[0]).toContain('chan-2');
+  expect(api.playlistRequests[0]).toContain('ando=702');
+});
+
+test('history: a newly played track appears live, and Clear history empties the list', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  api.playlist = [rawSong('a')];
+  const popup = await openPopup(context, extensionId);
+  await popup.locator('#tab-history').click();
+  await expect(popup.locator('#history-empty')).toBeVisible();
+  await popup.locator('#tab-favorites').click();
+  await popup.locator('button.channel', { hasText: 'Twang' }).click();
+  await expect(popup.locator('#np-title')).toHaveText('Song a');
+  await popup.locator('#tab-history').click();
+  await expect(popup.locator('#history .history-item')).toHaveCount(1);
+  await expect(popup.locator('#history .history-item')).toContainText('Song a');
+  await expect(popup.locator('#history .history-item')).toContainText('just now');
+  await popup.locator('#clear-history').click();
+  await expect(popup.locator('#history .history-item')).toHaveCount(0);
+  await expect(popup.locator('#history-empty')).toHaveText('Nothing played yet');
+  expect(await popup.evaluate(async () => (await chrome.storage.local.get('history')).history)).toEqual([]);
+});
+
+test('now-playing: current channel is highlighted, equalizer class only while playing, spinner hidden once a track plays', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  api.playlist = [rawSong('a')];
+  const popup = await openPopup(context, extensionId);
+  await popup.locator('button.channel', { hasText: 'Twang' }).click();
+  await expect(popup.locator('#np-title')).toHaveText('Song a');
+  await expect(popup.locator('#np-spinner')).toBeHidden();
+  const twang = popup.locator('button.channel', { hasText: 'Twang' });
+  await expect(twang).toHaveClass(/current/);
+  await expect(twang).toHaveClass(/playing/);
+  await expect(popup.locator('button.channel', { hasText: 'Bluegrass' })).not.toHaveClass(/current/);
+  await popup.locator('#btn-playpause').click();
+  await expect(twang).not.toHaveClass(/playing/);
+  await expect(twang).toHaveClass(/current/);
 });

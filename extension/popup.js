@@ -1,13 +1,16 @@
 const LOGIN_URL = 'https://www.accuradio.com/log-in';
 const OFFLINE_MESSAGE = 'You appear to be offline. Connect to the internet and try again.';
 const UNAVAILABLE_MESSAGE = 'AccuRadio did not respond as expected. Try again later.';
+const TABS = ['favorites', 'history'];
 
 const client = AccuRadio.createClient((url, init) => fetch(url, init));
 const $ = (id) => document.getElementById(id);
 
-let playerState = { status: 'idle', channel: null, track: null, error: null };
+let playerState = { status: 'idle', channel: null, track: null, error: null, volume: 1, muted: false };
 let apiError = null;
 let loadId = 0;
+let sliding = false;
+let history = [];
 
 function renderError() {
   const message = (playerState.status === 'error' && playerState.error && playerState.error.message) || apiError;
@@ -15,22 +18,47 @@ function renderError() {
   $('error-message').hidden = !message;
 }
 
+function setStatus(loggedIn) {
+  const el = $('status');
+  el.hidden = loggedIn === null;
+  el.classList.toggle('on', loggedIn === true);
+  el.textContent = loggedIn ? 'Signed in' : 'Signed out';
+}
+
+function renderVolume() {
+  const { volume = 1, muted = false } = playerState;
+  const mute = $('btn-mute');
+  mute.dataset.muted = String(muted);
+  mute.setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
+  if (!sliding) {
+    const slider = $('volume');
+    slider.value = String(Math.round(volume * 100));
+    slider.style.setProperty('--fill', `${slider.value}%`);
+  }
+}
+
 function renderPlayer() {
   const { status, channel, track } = playerState;
   const active = status === 'loading' || status === 'playing' || status === 'paused';
   $('now-playing').hidden = !active;
   if (active) {
-    $('np-title').textContent = track ? track.title : 'Loading...';
+    $('np-title').textContent = track ? track.title : '';
     $('np-artist').textContent = track ? track.artist : '';
     $('np-channel').textContent = channel ? channel.title : '';
     const art = $('np-art');
     if (track && track.artUrl) art.src = track.artUrl;
     else art.removeAttribute('src');
     art.hidden = !(track && track.artUrl);
-    $('btn-playpause').textContent = status === 'paused' ? 'Play' : 'Pause';
+    $('np-spinner').hidden = !(status === 'loading' && !track);
+    const paused = status === 'paused';
+    $('btn-playpause').setAttribute('aria-label', paused ? 'Play' : 'Pause');
+    $('btn-playpause').dataset.state = paused ? 'paused' : 'playing';
+    renderVolume();
   }
   for (const button of document.querySelectorAll('button.channel')) {
-    button.classList.toggle('current', active && !!channel && button.dataset.channelId === channel.id);
+    const current = active && !!channel && button.dataset.channelId === channel.id;
+    button.classList.toggle('current', current);
+    button.classList.toggle('playing', current && status === 'playing');
   }
   renderError();
 }
@@ -71,20 +99,34 @@ function tileHue(title) {
   return h;
 }
 
-function makeTile(channel) {
+// Art tile: a colored tile with the title's initial, covered by the image when it loads.
+function makeTile(title, art) {
   const tile = document.createElement('span');
   tile.className = 'tile';
-  tile.style.setProperty('--hue', tileHue(channel.title));
-  tile.dataset.initial = (String(channel.title).trim()[0] || '?').toUpperCase();
-  if (channel.art) {
+  tile.style.setProperty('--hue', tileHue(title));
+  tile.dataset.initial = (String(title).trim()[0] || '?').toUpperCase();
+  if (art) {
     const img = document.createElement('img');
     img.alt = '';
     img.referrerPolicy = 'no-referrer';
     img.addEventListener('error', () => img.remove());
-    img.src = channel.art;
+    img.src = art;
     tile.append(img);
   }
   return tile;
+}
+
+function makeEqualizer() {
+  const eq = document.createElement('span');
+  eq.className = 'eq';
+  eq.setAttribute('aria-hidden', 'true');
+  eq.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
+  return eq;
+}
+
+function playChannel(channel) {
+  setPlayerState({ status: 'loading', channel, track: null, error: null, volume: playerState.volume, muted: playerState.muted });
+  command({ type: 'play', channel });
 }
 
 function renderFavorites(channels) {
@@ -95,24 +137,117 @@ function renderFavorites(channels) {
     button.type = 'button';
     button.className = 'channel';
     button.dataset.channelId = channel.id;
+    const tile = makeTile(channel.title, channel.art);
+    tile.append(makeEqualizer());
     const label = document.createElement('span');
     label.textContent = channel.title;
-    button.append(makeTile(channel), label);
-    button.addEventListener('click', () => {
-      setPlayerState({ status: 'loading', channel, track: null, error: null });
-      command({ type: 'play', channel });
-    });
+    button.append(tile, label);
+    button.addEventListener('click', () => playChannel(channel));
     list.append(button);
   }
   $('favorites-empty').hidden = channels.length > 0;
   $('favorites-section').hidden = false;
+  renderPlayer();
 }
+
+function relativeTime(ts, now = Date.now()) {
+  const minutes = Math.floor(Math.max(0, now - ts) / 60000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return `${Math.floor(hours / 24)} d ago`;
+}
+
+function renderHistory() {
+  const list = $('history');
+  list.replaceChildren();
+  const now = Date.now();
+  for (const entry of history) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'history-item';
+    row.dataset.channelId = entry.channelId;
+    const text = document.createElement('span');
+    text.className = 'history-text';
+    for (const [cls, value] of [
+      ['h-title', entry.title],
+      ['h-artist', entry.artist],
+      ['h-meta', `${entry.channelTitle} · ${relativeTime(entry.playedAt, now)}`],
+    ]) {
+      const line = document.createElement('div');
+      line.className = cls;
+      line.textContent = value;
+      text.append(line);
+    }
+    row.append(makeTile(entry.title, entry.artUrl || entry.channelArt), text);
+    row.addEventListener('click', () => playChannel({
+      id: entry.channelId, andoid: entry.andoid, title: entry.channelTitle, art: entry.channelArt,
+    }));
+    list.append(row);
+  }
+  $('history-empty').hidden = history.length > 0;
+  $('clear-history').hidden = history.length === 0;
+}
+
+function selectTab(name, { focus = false, save = true } = {}) {
+  for (const tab of TABS) {
+    const selected = tab === name;
+    const button = $(`tab-${tab}`);
+    button.setAttribute('aria-selected', String(selected));
+    button.tabIndex = selected ? 0 : -1;
+    $(`${tab}-panel`).hidden = !selected;
+    if (selected && focus) button.focus();
+  }
+  if (name === 'history') renderHistory();
+  if (save) chrome.storage.local.set({ activeTab: name }).catch(() => {});
+}
+
+function currentTab() {
+  return TABS.find((tab) => $(`tab-${tab}`).getAttribute('aria-selected') === 'true') || 'favorites';
+}
+
+$('tab-favorites').addEventListener('click', () => selectTab('favorites'));
+$('tab-history').addEventListener('click', () => selectTab('history'));
+document.querySelector('[role=tablist]').addEventListener('keydown', (event) => {
+  const index = TABS.indexOf(currentTab());
+  const target = {
+    ArrowRight: (index + 1) % TABS.length,
+    ArrowLeft: (index + TABS.length - 1) % TABS.length,
+    Home: 0,
+    End: TABS.length - 1,
+  }[event.key];
+  if (target === undefined) return;
+  event.preventDefault();
+  selectTab(TABS[target], { focus: true });
+});
+
+$('clear-history').addEventListener('click', () => chrome.storage.local.set({ history: [] }));
+
+async function loadLocalState() {
+  let stored = {};
+  try {
+    stored = await chrome.storage.local.get(['history', 'activeTab']);
+  } catch {
+    // storage unavailable: fall back to defaults
+  }
+  history = Array.isArray(stored.history) ? stored.history : [];
+  selectTab(TABS.includes(stored.activeTab) ? stored.activeTab : 'favorites', { save: false });
+}
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !changes.history) return;
+  history = Array.isArray(changes.history.newValue) ? changes.history.newValue : [];
+  renderHistory();
+});
+setInterval(() => { if (currentTab() === 'history') renderHistory(); }, 30000);
 
 async function loadAccount() {
   const mine = ++loadId;
   apiError = null;
   $('state-logged-out').hidden = true;
   $('favorites-section').hidden = true;
+  setStatus(null);
   if (!navigator.onLine) {
     apiError = OFFLINE_MESSAGE;
     renderError();
@@ -121,6 +256,7 @@ async function loadAccount() {
   try {
     const { loggedIn } = await client.getUserStatus();
     if (mine !== loadId) return;
+    setStatus(loggedIn);
     if (!loggedIn) {
       $('state-logged-out').hidden = false;
     } else {
@@ -161,6 +297,18 @@ $('open-login').addEventListener('click', openLogin);
 $('btn-playpause').addEventListener('click', () =>
   command({ type: playerState.status === 'paused' ? 'resume' : 'pause' }));
 $('btn-next').addEventListener('click', () => command({ type: 'next' }));
+$('btn-mute').addEventListener('click', () => command({ type: 'mute', muted: !playerState.muted }));
+
+const slider = $('volume');
+slider.addEventListener('pointerdown', () => { sliding = true; });
+const endSlide = () => { sliding = false; renderVolume(); };
+slider.addEventListener('pointerup', endSlide);
+slider.addEventListener('pointercancel', endSlide);
+slider.addEventListener('blur', endSlide);
+slider.addEventListener('input', () => {
+  slider.style.setProperty('--fill', `${slider.value}%`);
+  command({ type: 'volume', value: Number(slider.value) / 100 });
+});
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg && msg.type === 'state') setPlayerState(msg.state);
@@ -172,5 +320,6 @@ window.addEventListener('offline', () => {
   renderError();
 });
 
+loadLocalState();
 command({ type: 'getState' });
 loadAccount();

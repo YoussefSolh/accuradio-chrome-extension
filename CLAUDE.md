@@ -22,15 +22,23 @@ Docs: design `docs/superpowers/specs/2026-11-27-accuradio-player-design.md`, pla
 
 - `extension/` is the unpacked extension (load it via chrome://extensions → Load unpacked). `extension/_metadata` is Chrome-generated and git-ignored.
 - `lib/accuradio.js`: pure API client, a classic script that is also CommonJS (loaded by `<script>` in the popup and offscreen document, and by `node --test`). `createClient(fetchFn)` returns `getUserStatus()`, `getFavorites()`, `getPlaylist(channel)`; also `trackAudioUrl`, `trackArtUrl`, `isAd`, `ApiError`, `DailyLimitError`. Ad placeholders (`track_artist:"runspot"`, `ad_source`, `blank.xml`) are filtered out in `getPlaylist`. The API labels JSON as `text/html`, so responses are parsed from text.
-- `background.js`: stateless service worker. Creates the offscreen document on demand (`AUDIO_PLAYBACK`, guarded against concurrent creation, existence checked with `chrome.runtime.getContexts`) and forwards commands to it. It keeps no player state, so a service worker restart loses nothing.
+- `background.js`: stateless service worker (permissions: `offscreen`, `storage`). Creates the offscreen document on demand (`AUDIO_PLAYBACK`, guarded against concurrent creation, existence checked with `chrome.runtime.getContexts`) and forwards commands to it. It keeps no player state, so a service worker restart loses nothing. It also owns all `chrome.storage` writes for the player (the offscreen document has no `chrome.storage`): it persists the volume level and appends play history.
 - `offscreen.html/js`: the source of truth for playback. Owns the `<audio>` element (no `crossOrigin`; the CDN sends no CORS headers), the playlist queue and the state; fetches playlists; advances on `ended`/`next`; broadcasts state.
-- `popup.html/js/css`: renders state; fetches user status and favorites itself; sends commands. Playback continues when the popup closes; reopening asks the background for the current state.
+- `popup.html/js/css`: renders state; fetches user status and favorites itself; sends commands. Fixed 380x560 dark layout (palette tokens documented at the top of `popup.css`): header with sign-in status, Favorites | History tabs (`role=tablist`, arrow keys), scrolling panel, now-playing bar pinned at the bottom (play/pause, next, mute, volume slider). Buttons are icon-only: the play/pause label is the `aria-label` ('Play'/'Pause'), likewise mute ('Mute'/'Unmute'). Art tiles fall back to a colored initial tile when a channel has no art or the image fails. Sends are retried twice (250 ms) on 'Receiving end does not exist' (service worker waking). Playback continues when the popup closes; reopening asks the background for the current state.
 
 ### Message contract
 
-Popup → background (`chrome.runtime.sendMessage`): `getState`, `play {channel}`, `pause`, `resume`, `next`; each is answered with the current state. Background → offscreen: the same message plus `target: 'offscreen'` (the offscreen document ignores anything without it, background ignores anything with it). Offscreen → everyone: `{type: 'state', state}` broadcast on every change.
+Popup → background (`chrome.runtime.sendMessage`): `getState`, `play {channel}`, `pause`, `resume`, `next`, `volume {value: 0..1}` (raising it above 0 unmutes), `mute {muted}`; each is answered with the current state. Background → offscreen: the same message plus `target: 'offscreen'` (the offscreen document ignores anything without it, background ignores anything with it). Offscreen → everyone: `{type: 'state', state}` broadcast on every change.
 
-State: `{status: 'idle'|'loading'|'playing'|'paused'|'error', channel, track, error}`. `channel = {id, andoid, title, art}`, `track = {title, artist, album, duration, audioUrl, artUrl}`, `error = {code, message}` with codes `daily_limit`, `playlist`, `network`, `empty`, `blocked`, `playback`. A new `play` always recovers from `error`.
+State: `{status: 'idle'|'loading'|'playing'|'paused'|'error', channel, track, error, volume, muted}` (`volume` 0..1; when idle the background answers with the persisted volume). `channel = {id, andoid, title, art}`, `track = {title, artist, album, duration, audioUrl, artUrl}`, `error = {code, message}` with codes `daily_limit`, `playlist`, `network`, `empty`, `blocked`, `playback`. A new `play` always recovers from `error`.
+
+Offscreen → background: `{type: 'record', entry}` once per track that reaches `playing` (pause/resume does not re-record); the background appends it to the history.
+
+### Storage (`chrome.storage.local`)
+
+- `volume`: number 0..1, restored on every `play` (the mute flag is not persisted).
+- `history`: newest-first array, capped at 50, of `{channelId, andoid, channelTitle, channelArt, title, artist, artUrl, playedAt}`; a track equal (channel+title+artist) to the newest entry is not re-added. Local only, no AccuRadio call. The popup reads it, listens to `storage.onChanged`, and its Clear history button writes `[]`.
+- `activeTab`: `'favorites'|'history'`, the popup's selected tab.
 
 ## Testing notes
 
@@ -39,4 +47,5 @@ State: `{status: 'idle'|'loading'|'playing'|'paused'|'error', channel, track, er
 - Audio: Playwright's Chromium cannot decode AAC/m4a, so the stub serves a generated silent WAV for every `.m4a` URL. Real AAC playback and a real logged-in session can only be verified by hand in the user's own Chrome (unpacked extension, own account).
 - `ServiceWorker.stopWorker` over CDP (see `stopServiceWorker` in `tests/helpers.js`) simulates a service worker restart; `context.serviceWorkers()` keeps listing a stopped worker, so don't use it to detect that.
 - Tests that use `chrome.runtime.sendMessage` open `popup.html` as a tab to get an extension page.
+- `tests/history.spec.js` and the volume tests in `tests/player.spec.js` read `chrome.storage.local` from an extension page (`page.evaluate`).
 - Playwright only runs `*.spec.js` (`testMatch` in `playwright.config.js`), so `node --test` files must be named `*.test.js`.
