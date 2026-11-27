@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  createClient, trackAudioUrl, trackArtUrl, isAd, DailyLimitError, ApiError,
+  createClient, trackAudioUrl, trackSecondaryUrl, trackArtUrl, isAd, DailyLimitError, ApiError,
 } = require('../../extension/lib/accuradio.js');
 
 // Recorded-shape fixtures (see docs/superpowers/specs/recon-accuradio-api.md). The API answers
@@ -96,6 +96,7 @@ test('getPlaylist filters ad placeholders and maps tracks', async () => {
     album: 'Album one',
     duration: 260.5,
     audioUrl: 'https://d1qg6pckcqcdk0.cloudfront.net/twang/one.m4a',
+    secondaryUrl: 'https://accuradiom4a32.accuradio1.netdna-cdn.com/twang/one.m4a',
     artUrl: 'https://cdn.accuradio.com/static/images/covers300/covers/a-f/one.jpg',
   });
 });
@@ -154,4 +155,27 @@ test('getFavorites art falls back oldid -> uoldid -> null (never "undefined.jpg"
     'https://images.accuradio.com/tiles/default/5.jpg',
     null,
   ]);
+});
+
+test('trackAudioUrl only trusts an https accuradio.com / cloudfront.net primary, else the default CDN', () => {
+  const DEFAULT = 'https://d1qg6pckcqcdk0.cloudfront.net/twang/x.m4a';
+  const ok = (primary, expected) => assert.equal(trackAudioUrl(song('x', { primary })), expected);
+  ok('https://d1qg6pckcqcdk0.cloudfront.net/', DEFAULT);
+  ok('https://d2abcdef.cloudfront.net/', 'https://d2abcdef.cloudfront.net/twang/x.m4a');
+  ok('https://audio.accuradio.com/', 'https://audio.accuradio.com/twang/x.m4a');
+  ok('https://www.accuradio.com/', 'https://www.accuradio.com/twang/x.m4a');
+  ok('https://d2abcdef.cloudfront.net', 'https://d2abcdef.cloudfront.net/twang/x.m4a');
+  for (const bad of [
+    'http://d2abcdef.cloudfront.net/', 'https://evil.example/', 'https://accuradio.com.evil.example/',
+    'https://evilaccuradio.com/', 'https://cloudfront.net.evil.example/', 'javascript:alert(1)', 'not a url', '',
+    'https://user:pw@evil.example/', 42, {},
+  ]) ok(bad, DEFAULT);
+});
+
+test('trackSecondaryUrl applies the same validation and is null when absent or untrusted', () => {
+  assert.equal(trackSecondaryUrl(song('x')), 'https://accuradiom4a32.accuradio1.netdna-cdn.com/twang/x.m4a');
+  assert.equal(trackSecondaryUrl(song('x', { secondary: 'https://d9.cloudfront.net/' })), 'https://d9.cloudfront.net/twang/x.m4a');
+  assert.equal(trackSecondaryUrl(song('x', { secondary: undefined })), null);
+  assert.equal(trackSecondaryUrl(song('x', { secondary: 'https://evil.example/' })), null);
+  assert.equal(trackSecondaryUrl(song('x', { secondary: 'http://d9.cloudfront.net/' })), null);
 });

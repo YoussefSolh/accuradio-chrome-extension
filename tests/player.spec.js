@@ -43,13 +43,16 @@ test('play loads the playlist, skips ads, plays first song; next advances; pause
 });
 
 test('a finished track advances to the next song on its own', async ({ api, context, extensionId }) => {
-  api.audioSeconds = 2;
-  let calls = 0;
-  api.playlist = () => (calls++ ? [rawSong('later')] : [rawSong('a'), rawAd(), rawSong('b')]);
+  // Song a is short; song b is long, so once the 'ended' event moves us to b it stays on b for the
+  // rest of the test. No wait depends on a narrow timing window.
+  api.audioSeconds = (url) => (url.includes('/stub/a.m4a') ? 1 : 60);
+  api.playlist = [rawSong('a'), rawAd(), rawSong('b')];
   const page = await hostPage(context, extensionId);
   await send(page, { type: 'play', channel: CHANNEL });
-  await expect.poll(async () => (await state(page)).track?.title, { timeout: 10000 }).toBe('Song b');
+  await expect.poll(async () => (await state(page)).track?.title, { timeout: 15000 }).toBe('Song b');
   await expectStatus(page, 'playing');
+  expect(await state(page)).toMatchObject({ track: { title: 'Song b' }, status: 'playing' });
+  expect(api.playlistRequests).toHaveLength(1);
 });
 
 test('a playlist of only ads ends in a readable error, not a stuck player', async ({ api, context, extensionId }) => {
@@ -148,4 +151,14 @@ test('switching channel keeps the mute setting', async ({ api, context, extensio
   await send(page, { type: 'play', channel: { ...CHANNEL, id: 'chan-2', title: 'Other' } });
   await expectStatus(page, 'playing');
   expect(await state(page)).toMatchObject({ muted: true });
+});
+
+test('stopServiceWorker stops the extension worker instance itself and reports it', async ({ context, extensionId }) => {
+  const page = await hostPage(context, extensionId);
+  const stopped = await stopServiceWorker(context, page);
+  expect(stopped).toMatchObject({
+    scriptURL: `chrome-extension://${extensionId}/background.js`,
+    runningStatus: 'stopped',
+  });
+  expect(await state(page)).toMatchObject({ status: 'idle' }); // the next message wakes it again
 });

@@ -33,8 +33,30 @@
     );
   }
 
+  // The playlist supplies the CDN base URLs, so only trust https hosts we know serve AccuRadio audio.
+  function trustedBase(value) {
+    if (typeof value !== 'string') return null;
+    let url;
+    try {
+      url = new URL(value);
+    } catch {
+      return null;
+    }
+    const host = url.hostname;
+    const trusted = url.protocol === 'https:' && !url.username && !url.password && !url.port && (
+      host === 'accuradio.com' || host.endsWith('.accuradio.com') ||
+      host.endsWith('.cloudfront.net') || host.endsWith('.accuradio1.netdna-cdn.com'));
+    if (!trusted) return null;
+    return `https://${host}/`;
+  }
+
   function trackAudioUrl(track) {
-    return `${track.primary || DEFAULT_CDN}${track.fn}.m4a`;
+    return `${trustedBase(track.primary) || DEFAULT_CDN}${track.fn}.m4a`;
+  }
+
+  function trackSecondaryUrl(track) {
+    const base = trustedBase(track.secondary);
+    return base ? `${base}${track.fn}.m4a` : null;
   }
 
   function trackArtUrl(track) {
@@ -56,6 +78,7 @@
       album: (t.album && t.album.title) || '',
       duration: t.duration,
       audioUrl: trackAudioUrl(t),
+      secondaryUrl: trackSecondaryUrl(t),
       artUrl: trackArtUrl(t),
     };
   }
@@ -93,5 +116,5 @@
     };
   }
 
-  return { createClient, trackAudioUrl, trackArtUrl, isAd, ApiError, DailyLimitError };
+  return { createClient, trackAudioUrl, trackSecondaryUrl, trackArtUrl, isAd, ApiError, DailyLimitError };
 });

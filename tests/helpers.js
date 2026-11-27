@@ -6,6 +6,9 @@ const https = require("https");
 const path = require("path");
 
 const AUDIO_HOST = 'https://d1qg6pckcqcdk0.cloudfront.net/';
+// Stand-in for the playlist's `secondary` CDN (any *.cloudfront.net host passes the extension's URL validation).
+const SECONDARY_HOST = 'secondary-stub.cloudfront.net';
+const SECONDARY_BASE = `https://${SECONDARY_HOST}/`;
 
 // Silent 8-bit mono PCM WAV (Playwright's Chromium cannot decode the real AAC/m4a files).
 function wav(seconds = 30, rate = 8000) {
@@ -22,7 +25,7 @@ const PNG_1PX = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
 const rawChannel = (name, n) => ({ _id: { $oid: `chan-${n}` }, oldid: n, andoid: 700 + n, name, disabled: false });
-const rawSong = (name) => ({
+const rawSong = (name, extra = {}) => ({
   _id: { $oid: `id-${name}` },
   title: `Song ${name}`,
   track_artist: `Artist ${name}`,
@@ -30,6 +33,7 @@ const rawSong = (name) => ({
   fn: `stub/${name}`,
   primary: AUDIO_HOST,
   album: { title: `Album ${name}`, cdcover: `/covers/a-f/${name}.jpg` },
+  ...extra,
 });
 const rawAd = () => ({
   title: 'sweeper', track_artist: 'runspot', ad_source: 'adswizz',
@@ -38,6 +42,7 @@ const rawAd = () => ({
 
 const HOSTS = [
   "www.accuradio.com", "cdn.accuradio.com", "images.accuradio.com", "d1qg6pckcqcdk0.cloudfront.net",
+  SECONDARY_HOST,
 ];
 
 // Local HTTPS server standing in for AccuRadio and its CDNs. The browser maps those hostnames to it
@@ -49,7 +54,11 @@ async function startStub(initial = {}) {
     loggedIn: false,
     favorites: [],
     playlist: [],          // array of raw items, or an object such as {status:'error', reason:'...'}, or fn(pathname)
-    audioSeconds: 30,
+    audioSeconds: 30,      // number, or fn(url) -> seconds
+    failAudio: null,       // optional fn(url) -> true to answer a primary-CDN audio request with 404
+    playlistDelay: 0,      // ms to hold each playlist response
+    playlistResponses: 0,  // playlist responses actually sent
+    secondaryRequests: [],
     audioRequests: [],
     playlistRequests: [],
     unexpected: [],
@@ -64,9 +73,14 @@ async function startStub(initial = {}) {
     (req, res) => {
       const host = (req.headers.host || '').split(':')[0];
       const { pathname } = new URL(req.url, 'https://x');
-      if (host === 'd1qg6pckcqcdk0.cloudfront.net') {
-        api.audioRequests.push(req.url);
-        const body = wav(api.audioSeconds);
+      if (host === 'd1qg6pckcqcdk0.cloudfront.net' || host === SECONDARY_HOST) {
+        const secondary = host === SECONDARY_HOST;
+        (secondary ? api.secondaryRequests : api.audioRequests).push(req.url);
+        if (!secondary && api.failAudio && api.failAudio(req.url)) {
+          res.writeHead(404);
+          return res.end();
+        }
+        const body = wav(typeof api.audioSeconds === 'function' ? api.audioSeconds(req.url) : api.audioSeconds);
         const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
         if (m) {
           const start = Number(m[1]);
@@ -87,7 +101,10 @@ async function startStub(initial = {}) {
         if (pathname === '/c/m/json/favorites/') return json(res, { status: 'ok', channels: api.favorites });
         if (pathname.startsWith('/playlist/json/')) {
           api.playlistRequests.push(req.url);
-          return json(res, typeof api.playlist === 'function' ? api.playlist(pathname) : api.playlist);
+          const body = typeof api.playlist === 'function' ? api.playlist(pathname) : api.playlist;
+          const reply = () => { api.playlistResponses++; json(res, body); };
+          if (api.playlistDelay) return void setTimeout(reply, api.playlistDelay);
+          return reply();
         }
         if (pathname.startsWith('/log-in')) {
           res.writeHead(200, { 'content-type': 'text/html' });
@@ -111,25 +128,35 @@ async function startStub(initial = {}) {
 // Send a runtime message from an extension page and return the response.
 const send = (page, msg) => page.evaluate((m) => chrome.runtime.sendMessage(m), msg);
 
-// Stop the extension service worker via CDP and resolve once Chromium reports it stopped.
-// (Playwright keeps listing the stopped worker, so context.serviceWorkers() cannot be used to detect this.)
-async function stopServiceWorker(context, page) {
+// Stop the extension's service worker via CDP and return its stopped version record.
+// Targets the extension's own worker by script URL (not "any worker"), first waits for that worker to
+// be running or already stopped (so a worker still starting cannot race the stop), then waits for that
+// same versionId to report "stopped". (Playwright keeps listing a stopped worker, so
+// context.serviceWorkers() cannot be used to detect this.)
+async function stopServiceWorker(context, page, timeoutMs = 10000) {
+  const scriptURL = `chrome-extension://${new URL(page.url()).host}/background.js`;
   const cdp = await context.newCDPSession(page);
   const versions = new Map();
-  let onUpdate;
-  const stopped = new Promise((resolve) => { onUpdate = resolve; });
-  cdp.on("ServiceWorker.workerVersionUpdated", ({ versions: list }) => {
-    for (const v of list) {
-      versions.set(v.versionId, v);
-      if (v.runningStatus === "stopped") onUpdate();
-    }
+  cdp.on('ServiceWorker.workerVersionUpdated', ({ versions: list }) => {
+    for (const v of list) versions.set(v.versionId, v);
   });
-  await cdp.send("ServiceWorker.enable");
-  await new Promise((r) => setTimeout(r, 300));
-  for (const v of versions.values()) {
-    if (v.runningStatus === "running") await cdp.send("ServiceWorker.stopWorker", { versionId: v.versionId });
-  }
-  await stopped;
+  await cdp.send('ServiceWorker.enable');
+  const mine = () => [...versions.values()].filter((v) => v.scriptURL === scriptURL);
+  const until = async (find, what) => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const found = find();
+      if (found) return found;
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+  const settled = await until(() => mine().find((v) => v.runningStatus === 'running' || v.runningStatus === 'stopped'),
+    'the extension service worker to be running or stopped');
+  if (settled.runningStatus === 'stopped') return settled;
+  await cdp.send('ServiceWorker.stopWorker', { versionId: settled.versionId });
+  return until(() => mine().find((v) => v.versionId === settled.versionId && v.runningStatus === 'stopped'),
+    'the extension service worker to stop');
 }
 
-module.exports = { stopServiceWorker, startStub, rawChannel, rawSong, rawAd, wav, send, AUDIO_HOST };
+module.exports = { stopServiceWorker, startStub, rawChannel, rawSong, rawAd, wav, send, AUDIO_HOST, SECONDARY_BASE };
