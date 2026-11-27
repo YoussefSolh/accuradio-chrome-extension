@@ -64,7 +64,9 @@ function renderPlayer() {
 }
 
 function setPlayerState(state) {
-  if (state && state.status) playerState = state;
+  // Ignore a snapshot older than the one already shown (see `rev` in offscreen.js).
+  const stale = state && typeof state.rev === 'number' && typeof playerState.rev === 'number' && state.rev < playerState.rev;
+  if (state && state.status && !stale) playerState = state;
   renderPlayer();
 }
 
@@ -125,7 +127,7 @@ function makeEqualizer() {
 }
 
 function playChannel(channel) {
-  setPlayerState({ status: 'loading', channel, track: null, error: null, volume: playerState.volume, muted: playerState.muted });
+  setPlayerState({ status: 'loading', channel, track: null, error: null, volume: playerState.volume, muted: playerState.muted, rev: playerState.rev });
   command({ type: 'play', channel });
 }
 

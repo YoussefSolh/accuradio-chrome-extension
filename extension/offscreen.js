@@ -28,8 +28,13 @@ function sourceIsCurrent() {
   return !!src && !!track && (src === track.audioUrl || src === track.secondaryUrl);
 }
 
+// `rev` orders snapshots: a command response can reach the popup after a newer broadcast, and the
+// popup drops anything older than what it already shows. Seeded from the clock so a recreated
+// offscreen document continues above the previous one.
+let rev = Date.now();
+
 function setState(patch) {
-  state = { ...state, ...patch };
+  state = { ...state, ...patch, rev: ++rev };
   chrome.runtime.sendMessage({ type: 'state', state }).catch(() => {});
 }
 
