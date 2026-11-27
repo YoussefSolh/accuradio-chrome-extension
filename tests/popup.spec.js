@@ -192,3 +192,35 @@ test('offline popup shows #error-message', async ({ context, extensionId }) => {
   await expect(popup.locator('#error-message')).toBeVisible();
   await expect(popup.locator('#error-message')).toContainText(/offline|connect/i);
 });
+
+// Simulates the service worker still waking: the first `failures` sendMessage calls reject like Chrome does.
+const failFirstSends = (popup, failures) => popup.addInitScript((n) => {
+  const real = chrome.runtime.sendMessage.bind(chrome.runtime);
+  window.__sendCalls = 0;
+  chrome.runtime.sendMessage = (...args) => {
+    if (++window.__sendCalls <= n) return Promise.reject(new Error('Could not establish connection. Receiving end does not exist.'));
+    return real(...args);
+  };
+}, failures);
+
+test('popup retries sendMessage when the service worker is still waking', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  api.playlist = [rawSong('a')];
+  const popup = await context.newPage();
+  await failFirstSends(popup, 2);
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await popup.locator('button.channel', { hasText: 'Twang' }).click();
+  await expect(popup.locator('#np-title')).toHaveText('Song a');
+  await expect(popup.locator('#error-message')).toBeHidden();
+  expect(await popup.evaluate(() => window.__sendCalls)).toBeGreaterThanOrEqual(3);
+});
+
+test('popup shows the unavailable error after 2 retries all fail', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  const popup = await context.newPage();
+  await failFirstSends(popup, 3);
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await expect(popup.locator('#error-message')).toBeVisible();
+  await expect(popup.locator('#error-message')).toContainText(/did not respond/i);
+  expect(await popup.evaluate(() => window.__sendCalls)).toBe(3);
+});

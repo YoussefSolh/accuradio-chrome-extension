@@ -40,9 +40,25 @@ function setPlayerState(state) {
   renderPlayer();
 }
 
+const SEND_RETRIES = 2;
+const SEND_RETRY_DELAY_MS = 250;
+
+// The service worker may still be waking up, in which case Chrome rejects with 'Receiving end does not exist'.
+async function sendWithRetry(msg) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await chrome.runtime.sendMessage(msg);
+    } catch (err) {
+      const waking = /Receiving end does not exist/i.test(String(err && err.message));
+      if (!waking || attempt >= SEND_RETRIES) throw err;
+      await new Promise((resolve) => setTimeout(resolve, SEND_RETRY_DELAY_MS));
+    }
+  }
+}
+
 async function command(msg) {
   try {
-    setPlayerState(await chrome.runtime.sendMessage(msg));
+    setPlayerState(await sendWithRetry(msg));
   } catch {
     apiError = UNAVAILABLE_MESSAGE;
     renderError();
