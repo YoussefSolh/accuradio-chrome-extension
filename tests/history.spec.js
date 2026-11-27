@@ -67,3 +67,17 @@ test('history is recorded while no popup is open', async ({ api, context, extens
   const again = await hostPage(context, extensionId);
   await waitHistory(again, 1);
 });
+
+test('clearHistory goes through the worker queue: a record sent just before it cannot resurrect entries', async ({ context, extensionId }) => {
+  const page = await hostPage(context, extensionId);
+  const e = { channelId: 'c', andoid: 1, channelTitle: 'C', channelArt: null, title: 'T', artist: 'A', artUrl: null, playedAt: 1 };
+  await page.evaluate((entry) => Promise.all([
+    chrome.runtime.sendMessage({ type: 'record', entry }),
+    chrome.runtime.sendMessage({ type: 'clearHistory' }),
+  ]), e);
+  expect(await history(page)).toEqual([]);
+  await page.evaluate((entry) => chrome.runtime.sendMessage({ type: 'record', entry }), e);
+  expect(await history(page)).toHaveLength(1);
+  await send(page, { type: 'clearHistory' });
+  expect(await history(page)).toEqual([]);
+});

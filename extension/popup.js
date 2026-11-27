@@ -222,7 +222,8 @@ document.querySelector('[role=tablist]').addEventListener('keydown', (event) => 
   selectTab(TABS[target], { focus: true });
 });
 
-$('clear-history').addEventListener('click', () => chrome.storage.local.set({ history: [] }));
+// Cleared through the service worker so it is ordered with pending history writes.
+$('clear-history').addEventListener('click', () => command({ type: 'clearHistory' }));
 
 async function loadLocalState() {
   let stored = {};
@@ -310,7 +311,8 @@ slider.addEventListener('input', () => {
   command({ type: 'volume', value: Number(slider.value) / 100 });
 });
 
-chrome.runtime.onMessage.addListener((msg) => {
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!Messages.isTrustedSender(sender, chrome.runtime.id)) return;
   if (msg && msg.type === 'state') setPlayerState(msg.state);
 });
 window.addEventListener('online', loadAccount);

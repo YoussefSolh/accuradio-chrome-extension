@@ -1,5 +1,5 @@
 const { test, expect } = require('./fixtures');
-const { rawSong, rawAd, send, stopServiceWorker } = require('./helpers');
+const { rawSong, rawAd, send, stopServiceWorker, SECONDARY_BASE } = require('./helpers');
 
 const CHANNEL = { id: 'chan-1', andoid: 701, title: 'Twang', art: 'https://images.accuradio.com/tiles/default/1.jpg' };
 
@@ -161,4 +161,154 @@ test('stopServiceWorker stops the extension worker instance itself and reports i
     runningStatus: 'stopped',
   });
   expect(await state(page)).toMatchObject({ status: 'idle' }); // the next message wakes it again
+});
+
+const OTHER = { id: 'chan-2', andoid: 702, title: 'Bluegrass', art: null };
+
+// ---- review fixes: pause/resume while loading ----
+test('pause during the playlist fetch holds playback until resume (fetch completion must not start it)', async ({ api, context, extensionId }) => {
+  api.playlistDelay = 700;
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  expect(await send(page, { type: 'pause' })).toMatchObject({ status: 'paused' });
+  await expect.poll(() => api.playlistResponses, { timeout: 10000 }).toBe(1);
+  await page.waitForTimeout(800); // let any wrongly started playback surface
+  expect(await state(page)).toMatchObject({ status: 'paused', track: { title: 'Song a' } });
+  await send(page, { type: 'resume' });
+  await expectStatus(page, 'playing');
+  expect(await state(page)).toMatchObject({ channel: { id: 'chan-1' }, track: { title: 'Song a' } });
+});
+
+test('resume before the new channel playlist arrives plays the new channel, never the previous one', async ({ api, context, extensionId }) => {
+  api.playlist = (pathname) => (pathname.includes('chan-2') ? [rawSong('other')] : [rawSong('first')]);
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  api.playlistDelay = 700;
+  await send(page, { type: 'play', channel: OTHER });
+  await send(page, { type: 'pause' });
+  await send(page, { type: 'resume' });
+  const seen = [];
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    const s = await state(page);
+    seen.push(`${s.status}|${s.channel?.id}|${s.track?.title}`);
+    if (s.status === 'playing' && s.track?.title === 'Song other') break;
+    if (Date.now() > deadline) throw new Error(`never reached Song other: ${[...new Set(seen)].join(', ')}`);
+    await page.waitForTimeout(40);
+  }
+  expect(seen.filter((x) => x.startsWith('playing') && !x.endsWith('Song other'))).toEqual([]);
+});
+
+test('Next while paused plays the next track from a clean source', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a'), rawSong('b')];
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  await send(page, { type: 'pause' });
+  await expectStatus(page, 'paused');
+  await send(page, { type: 'next' });
+  await expect.poll(async () => (await state(page)).track?.title).toBe('Song b');
+  await expectStatus(page, 'playing');
+});
+
+test('a pause right after play is not undone by a late playing event', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  for (let i = 0; i < 6; i++) {
+    await send(page, { type: 'play', channel: CHANNEL });
+    await send(page, { type: 'pause' });
+    await page.waitForTimeout(250);
+    expect(await state(page), `iteration ${i}`).toMatchObject({ status: 'paused' });
+  }
+});
+
+test('a finished track triggers exactly one follow-up playlist fetch', async ({ api, context, extensionId }) => {
+  api.audioSeconds = (url) => (url.includes('/stub/a.m4a') ? 1 : 60);
+  api.playlistDelay = 600;
+  let calls = 0;
+  api.playlist = () => (calls++ ? [rawSong('b')] : [rawSong('a')]);
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expect.poll(async () => (await state(page)).track?.title, { timeout: 15000 }).toBe('Song b');
+  await expectStatus(page, 'playing');
+  await page.waitForTimeout(1000); // a duplicate ended event would have fetched a third playlist by now
+  expect(api.playlistRequests).toHaveLength(2);
+});
+
+// ---- review fixes: ordering and failures in the service worker ----
+test('play and pause sent back to back while the offscreen document is being created are applied in order', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  await page.evaluate((channel) => Promise.all([
+    chrome.runtime.sendMessage({ type: 'play', channel }),
+    chrome.runtime.sendMessage({ type: 'pause' }),
+  ]), CHANNEL);
+  await expectStatus(page, 'paused');
+  expect((await state(page)).channel).toMatchObject({ id: 'chan-1' });
+});
+
+test('two plays sent concurrently: the last one wins', async ({ api, context, extensionId }) => {
+  api.playlist = (pathname) => (pathname.includes('chan-2') ? [rawSong('other')] : [rawSong('first')]);
+  const page = await hostPage(context, extensionId);
+  await page.evaluate(([a, b]) => Promise.all([
+    chrome.runtime.sendMessage({ type: 'play', channel: a }),
+    chrome.runtime.sendMessage({ type: 'play', channel: b }),
+  ]), [CHANNEL, OTHER]);
+  await expect.poll(async () => (await state(page)).track?.title, { timeout: 10000 }).toBe('Song other');
+  expect((await state(page)).channel.id).toBe('chan-2');
+});
+
+test('a failure to create the offscreen document returns a readable error state, not idle', async ({ api, context, extensionId }) => {
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'getState' }); // make sure the worker is awake
+  const [worker] = context.serviceWorkers();
+  await worker.evaluate(() => { chrome.offscreen.createDocument = () => Promise.reject(new Error('boom')); });
+  const response = await send(page, { type: 'play', channel: CHANNEL });
+  expect(response.status).toBe('error');
+  expect(response.error.message).toMatch(/could not start/i);
+  expect(api.unexpected).toEqual([]);
+});
+
+// ---- review fixes: message validation ----
+test('malformed commands are ignored and answered with the current state', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  expect(await send(page, { type: 'play', channel: {} })).toMatchObject({ status: 'idle' });
+  expect(await send(page, { type: 'play', channel: { id: 'x', andoid: 1, title: 'T', art: 'javascript:alert(1)' } })).toMatchObject({ status: 'idle' });
+  expect(api.playlistRequests).toEqual([]);
+
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  await send(page, { type: 'volume', value: 0.6 });
+  expect(await send(page, { type: 'volume', value: 'loud' })).toMatchObject({ volume: 0.6 });
+  expect(await send(page, { type: 'mute', muted: 'yes' })).toMatchObject({ muted: false });
+
+  await send(page, { type: 'record', entry: { title: 'bogus' } });
+  await send(page, { type: 'clearHistory' }); // a round trip through the worker queue
+  const stored = await page.evaluate(async () => (await chrome.storage.local.get('history')).history || []);
+  expect(stored.some((e) => e.title === 'bogus')).toBe(false);
+});
+
+// ---- review fixes: secondary CDN ----
+test('a primary CDN failure retries the same track from the secondary CDN before counting a failure', async ({ api, context, extensionId }) => {
+  api.failAudio = (url) => url.includes('/stub/a.m4a');
+  api.playlist = [rawSong('a', { secondary: SECONDARY_BASE })];
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  expect(await state(page)).toMatchObject({ track: { title: 'Song a' }, error: null });
+  expect(api.audioRequests).toHaveLength(1);
+  expect(api.secondaryRequests).toHaveLength(1);
+  expect(api.playlistRequests).toHaveLength(1);
+});
+
+test('an untrusted playlist CDN host is not requested; the default CDN is used instead', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a', { primary: 'https://evil.example/', secondary: 'http://evil.example/' })];
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  expect(api.audioRequests.length).toBeGreaterThan(0);
+  expect(api.unexpected).toEqual([]);
 });

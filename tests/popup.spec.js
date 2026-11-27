@@ -390,3 +390,31 @@ test('now-playing: current channel is highlighted, equalizer class only while pl
   await expect(twang).not.toHaveClass(/playing/);
   await expect(twang).toHaveClass(/current/);
 });
+
+test('a failed Play shows the error in #error-message instead of silently dropping the loading UI', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('button.channel')).toHaveCount(2);
+  const [worker] = context.serviceWorkers();
+  await worker.evaluate(() => { chrome.offscreen.createDocument = () => Promise.reject(new Error('boom')); });
+  await popup.locator('button.channel', { hasText: 'Twang' }).click();
+  await expect(popup.locator('#error-message')).toBeVisible();
+  await expect(popup.locator('#error-message')).toContainText(/could not start/i);
+  await expect(popup.locator('#now-playing')).toBeHidden();
+});
+
+test('art loads without CDN host permissions (element-based image loading)', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  api.playlist = [rawSong('a')];
+  const popup = await openPopup(context, extensionId);
+  const tileImg = popup.locator('button.channel', { hasText: 'Twang' }).locator('img');
+  await expect.poll(() => tileImg.evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+  await popup.locator('button.channel', { hasText: 'Twang' }).click();
+  await expect(popup.locator('#np-title')).toHaveText('Song a');
+  await expect.poll(() => popup.locator('#np-art').evaluate((img) => img.complete && img.naturalWidth > 0)).toBe(true);
+});
+
+test('manifest requests host access to www.accuradio.com only', async () => {
+  const manifest = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', 'extension', 'manifest.json'), 'utf8'));
+  expect(manifest.host_permissions).toEqual(['https://www.accuradio.com/*']);
+});

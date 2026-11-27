@@ -1,5 +1,7 @@
 // Stateless router. Player state lives in the offscreen document so it survives service worker
 // restarts; this worker only creates that document and forwards commands to it.
+importScripts('lib/messages.js');
+
 const IDLE_STATE = { status: 'idle', channel: null, track: null, error: null, volume: 1, muted: false };
 const COMMANDS = ['getState', 'play', 'pause', 'resume', 'next', 'volume', 'mute'];
 const HISTORY_LIMIT = 50;
@@ -31,7 +33,7 @@ async function storedVolume() {
 
 async function handle(msg) {
   if (msg.type === 'volume') {
-    msg = { ...msg, value: Math.min(1, Math.max(0, Number(msg.value) || 0)) };
+    msg = { ...msg, value: Math.min(1, Math.max(0, msg.value)) };
     await chrome.storage.local.set({ volume: msg.value });
   }
   if (msg.type === 'play') {
@@ -41,6 +43,25 @@ async function handle(msg) {
     return { ...IDLE_STATE, volume: await storedVolume() };
   }
   return chrome.runtime.sendMessage({ ...msg, target: 'offscreen' });
+}
+
+// A failure to create or reach the offscreen document must surface in the popup, not look like idle.
+function unavailableState() {
+  return {
+    ...IDLE_STATE,
+    status: 'error',
+    error: { code: 'unavailable', message: 'Could not start the player. Try again, or reload the extension.' },
+  };
+}
+
+// Commands are handled strictly one at a time, in arrival order: otherwise a second play could overtake
+// the first while the offscreen document is being created, and pause/next could be dropped meanwhile.
+let commandQueue = Promise.resolve();
+
+function enqueueCommand(msg) {
+  const result = commandQueue.then(() => handle(msg)).catch(unavailableState);
+  commandQueue = result;
+  return result;
 }
 
 // History is written here (not by the popup, which may be closed, and not by the offscreen
@@ -57,12 +78,20 @@ function record(entry) {
   return historyQueue;
 }
 
+function clearHistory() {
+  historyQueue = historyQueue.then(() => chrome.storage.local.set({ history: [] })).catch(() => {});
+  return historyQueue;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg && msg.type === 'record' && !msg.target) {
-    record(msg.entry).then(() => sendResponse());
+  if (!msg || msg.target || !Messages.isTrustedSender(sender, chrome.runtime.id)) return;
+  if (msg.type === 'record' || msg.type === 'clearHistory') {
+    const write = msg.type === 'clearHistory' ? clearHistory() : Messages.validateMessage(msg) ? record(msg.entry) : Promise.resolve();
+    write.then(() => sendResponse());
     return true;
   }
-  if (!msg || msg.target || !COMMANDS.includes(msg.type)) return;
-  handle(msg).then(sendResponse, () => sendResponse(IDLE_STATE));
+  if (!COMMANDS.includes(msg.type)) return;
+  // A malformed payload is not executed; the sender just gets the current state back.
+  enqueueCommand(Messages.validateMessage(msg) ? msg : { type: 'getState' }).then(sendResponse);
   return true;
 });
