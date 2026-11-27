@@ -2,8 +2,13 @@
   "manifest_version": 3,
   "name": "AccuRadio Login",
   "version": "0.1.0",
-  "description": "Log in to AccuRadio from the toolbar.",
+  "description": "Play your AccuRadio favorites from the toolbar.",
   "action": { "default_popup": "popup.html" },
   "background": { "service_worker": "background.js" },
-  "host_permissions": ["https://www.accuradio.com/*"]
+  "permissions": ["offscreen"],
+  "host_permissions": [
+    "https://www.accuradio.com/*",
+    "https://d1qg6pckcqcdk0.cloudfront.net/*",
+    "https://cdn.accuradio.com/*"
+  ]
 }
