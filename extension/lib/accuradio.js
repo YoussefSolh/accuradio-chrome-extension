@@ -50,6 +50,10 @@
     return `https://${host}/`;
   }
 
+  function isTrustedUrl(value) {
+    return trustedBase(value) !== null && /^https:\/\//.test(value);
+  }
+
   function trackAudioUrl(track) {
     return `${trustedBase(track.primary) || DEFAULT_CDN}${track.fn}.m4a`;
   }
@@ -77,6 +81,7 @@
       artist: t.track_artist,
       album: (t.album && t.album.title) || '',
       duration: t.duration,
+      year: (t.album && Number.isFinite(t.album.year) ? t.album.year : null),
       audioUrl: trackAudioUrl(t),
       secondaryUrl: trackSecondaryUrl(t),
       artUrl: trackArtUrl(t),
@@ -105,6 +110,13 @@
         if (!body || body.status !== 'ok') throw new ApiError('Could not load favorites', 'bad_response');
         return (body.channels || []).map(mapChannel);
       },
+      // The signed-in user's song history (read-only). Items have no timestamp or channel and no
+      // `primary`, so they play from the default CDN. See docs/superpowers/specs/recon-accuradio-history.md.
+      async getSiteHistory() {
+        const body = await getJson('/listener/track-history/?l=32'); // `l` is required: without it only 5 come back; 32 is the server cap; a non-numeric value is a 500
+        if (!Array.isArray(body)) throw new ApiError('Could not load history', 'bad_response');
+        return body.filter((t) => t && typeof t.fn === 'string' && t.fn && typeof t.title === 'string').map(mapTrack);
+      },
       async getPlaylist(channel) {
         const body = await getJson(`/playlist/json/${encodeURIComponent(channel.id)}/?ando=${encodeURIComponent(channel.andoid)}`);
         if (!Array.isArray(body)) {
@@ -116,5 +128,5 @@
     };
   }
 
-  return { createClient, trackAudioUrl, trackSecondaryUrl, trackArtUrl, isAd, ApiError, DailyLimitError };
+  return { createClient, isTrustedUrl, trackAudioUrl, trackSecondaryUrl, trackArtUrl, isAd, ApiError, DailyLimitError };
 });

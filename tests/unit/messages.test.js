@@ -47,3 +47,24 @@ test('validateMessage: record needs a well-formed played-song entry', () => {
     assert.equal(validateMessage({ type: 'record', entry: bad }), false, JSON.stringify(bad));
   }
 });
+
+const track = {
+  title: 'S', artist: 'A', album: 'Al', year: 1977, duration: 200,
+  audioUrl: 'https://d1qg6pckcqcdk0.cloudfront.net/x/y.m4a', secondaryUrl: null, artUrl: 'https://cdn.accuradio.com/x.jpg',
+};
+
+test('validateMessage: playTrack needs a track with a trusted https audioUrl', () => {
+  assert.equal(validateMessage({ type: 'playTrack', track }), true);
+  assert.equal(validateMessage({ type: 'playTrack', track: { ...track, artUrl: null, year: null } }), true);
+  for (const bad of [undefined, {}, { ...track, title: 1 }, { ...track, artist: undefined },
+    { ...track, audioUrl: 'http://d1qg6pckcqcdk0.cloudfront.net/x.m4a' }, { ...track, audioUrl: 'https://evil.example/x.m4a' },
+    { ...track, audioUrl: undefined }, { ...track, artUrl: 'javascript:1' }, { ...track, year: 'old' }, { ...track, duration: 'long' },
+    { ...track, secondaryUrl: 'https://evil.example/x.m4a' }]) {
+    assert.equal(validateMessage({ type: 'playTrack', track: bad }), false, JSON.stringify(bad));
+  }
+});
+
+test('validateMessage: a played-song entry may carry a trusted audioUrl (track-only replays)', () => {
+  assert.equal(validateMessage({ type: 'record', entry: { ...entry, audioUrl: 'https://d1qg6pckcqcdk0.cloudfront.net/x.m4a' } }), true);
+  assert.equal(validateMessage({ type: 'record', entry: { ...entry, audioUrl: 'https://evil.example/x.m4a' } }), false);
+});

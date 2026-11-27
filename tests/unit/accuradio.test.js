@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  createClient, trackAudioUrl, trackSecondaryUrl, trackArtUrl, isAd, DailyLimitError, ApiError,
+  createClient, isTrustedUrl, trackAudioUrl, trackSecondaryUrl, trackArtUrl, isAd, DailyLimitError, ApiError,
 } = require('../../extension/lib/accuradio.js');
 
 // Recorded-shape fixtures (see docs/superpowers/specs/recon-accuradio-api.md). The API answers
@@ -95,6 +95,7 @@ test('getPlaylist filters ad placeholders and maps tracks', async () => {
     artist: 'Artist one',
     album: 'Album one',
     duration: 260.5,
+    year: 2020,
     audioUrl: 'https://d1qg6pckcqcdk0.cloudfront.net/twang/one.m4a',
     secondaryUrl: 'https://accuradiom4a32.accuradio1.netdna-cdn.com/twang/one.m4a',
     artUrl: 'https://cdn.accuradio.com/static/images/covers300/covers/a-f/one.jpg',
@@ -178,4 +179,49 @@ test('trackSecondaryUrl applies the same validation and is null when absent or u
   assert.equal(trackSecondaryUrl(song('x', { secondary: undefined })), null);
   assert.equal(trackSecondaryUrl(song('x', { secondary: 'https://evil.example/' })), null);
   assert.equal(trackSecondaryUrl(song('x', { secondary: 'http://d9.cloudfront.net/' })), null);
+});
+
+// Shaped exactly like docs/superpowers/specs/recon-accuradio-history.md: no timestamp, no channel, no `primary`.
+const historyItem = (name, extra = {}) => ({
+  _id: { $oid: `h-${name}` }, title: `Song ${name}`, track_artist: `Artist ${name}`, artist: { $oid: 'a1' }, oldid: 1234,
+  duration: 201.7, fn: `classicrock/${name}`,
+  album: { _id: { $oid: 'al1' }, asin: 'B000', year: 1977, cdcover: `/covers/a-f/${name}.JPG`, label: 'Label' },
+  composer: { _id: { $oid: 'c1' }, display: 'C', value: 'c' },
+  ...extra,
+});
+
+test('getSiteHistory GETs /listener/track-history/ with credentials and maps tracks (default CDN, art, album, year)', async () => {
+  const f = fakeFetch({ '/listener/track-history/': { body: [historyItem('x'), historyItem('y', { album: undefined })] } });
+  const tracks = await createClient(f).getSiteHistory();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].url, 'https://www.accuradio.com/listener/track-history/?l=32'); // without l the server returns only 5; 32 is its cap
+  assert.equal(f.calls[0].init.credentials, 'include');
+  assert.equal(f.calls[0].init.method, undefined); // plain GET
+  assert.deepEqual(tracks[0], {
+    title: 'Song x', artist: 'Artist x', album: '', duration: 201.7, year: 1977, // history items carry no album title
+    audioUrl: 'https://d1qg6pckcqcdk0.cloudfront.net/classicrock/x.m4a', secondaryUrl: null,
+    artUrl: 'https://cdn.accuradio.com/static/images/covers300/covers/a-f/x.jpg',
+  });
+  assert.deepEqual(tracks.map((t) => t.title), ['Song x', 'Song y']);
+  assert.equal(tracks[1].artUrl, null);
+  assert.equal(tracks[1].year, null);
+});
+
+test('getSiteHistory: empty array is [], non-array/bad responses throw ApiError, items without fn are dropped', async () => {
+  assert.deepEqual(await createClient(fakeFetch({ '/track-history/': { body: [] } })).getSiteHistory(), []);
+  for (const body of [{ status: 'error' }, 'nope', null, { 0: 1 }]) {
+    await assert.rejects(createClient(fakeFetch({ '/track-history/': { body } })).getSiteHistory(), ApiError);
+  }
+  await assert.rejects(createClient(fakeFetch({ '/track-history/': { status: 500, body: '{}' } })).getSiteHistory(), ApiError);
+  await assert.rejects(createClient(fakeFetch({ '/track-history/': { body: '<html>' } })).getSiteHistory(), ApiError);
+  const tracks = await createClient(fakeFetch({ '/track-history/': { body: [historyItem('x', { fn: undefined }), historyItem('ok')] } })).getSiteHistory();
+  assert.deepEqual(tracks.map((t) => t.title), ['Song ok']);
+});
+
+test('isTrustedUrl accepts only https urls on trusted hosts', () => {
+  assert.equal(isTrustedUrl('https://d1qg6pckcqcdk0.cloudfront.net/a/b.m4a'), true);
+  assert.equal(isTrustedUrl('https://cdn.accuradio.com/x.jpg'), true);
+  for (const bad of ['http://d1qg6pckcqcdk0.cloudfront.net/a.m4a', 'https://evil.example/a.m4a', 'javascript:1', 7, null, '']) {
+    assert.equal(isTrustedUrl(bad), false);
+  }
 });
