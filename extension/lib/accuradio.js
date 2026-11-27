@@ -110,12 +110,12 @@
         if (!body || body.status !== 'ok') throw new ApiError('Could not load favorites', 'bad_response');
         return (body.channels || []).map(mapChannel);
       },
-      // The signed-in user's song history (read-only). Items have no timestamp or channel and no
-      // `primary`, so they play from the default CDN. See docs/superpowers/specs/recon-accuradio-history.md.
-      async getSiteHistory() {
-        const body = await getJson('/listener/track-history/?l=32'); // `l` is required: without it only 5 come back; 32 is the server cap; a non-numeric value is a 500
-        if (!Array.isArray(body)) throw new ApiError('Could not load history', 'bad_response');
-        return body.filter((t) => t && typeof t.fn === 'string' && t.fn && typeof t.title === 'string').map(mapTrack);
+      // The signed-in user's channel history, as shown on the site's History page (read-only). Same
+      // channel shape as the favorites. See docs/superpowers/specs/recon-accuradio-history.md.
+      async getChannelHistory() {
+        const body = await getJson('/c/m/json/channel/?s=2014');
+        if (!body || !Array.isArray(body.user_channels)) throw new ApiError('Could not load history', 'bad_response');
+        return body.user_channels.filter((c) => c && c._id && c._id.$oid).map(mapChannel);
       },
       async getPlaylist(channel) {
         const body = await getJson(`/playlist/json/${encodeURIComponent(channel.id)}/?ando=${encodeURIComponent(channel.andoid)}`);

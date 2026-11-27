@@ -181,41 +181,46 @@ test('trackSecondaryUrl applies the same validation and is null when absent or u
   assert.equal(trackSecondaryUrl(song('x', { secondary: 'http://d9.cloudfront.net/' })), null);
 });
 
-// Shaped exactly like docs/superpowers/specs/recon-accuradio-history.md: no timestamp, no channel, no `primary`.
-const historyItem = (name, extra = {}) => ({
-  _id: { $oid: `h-${name}` }, title: `Song ${name}`, track_artist: `Artist ${name}`, artist: { $oid: 'a1' }, oldid: 1234,
-  duration: 201.7, fn: `classicrock/${name}`,
-  album: { _id: { $oid: 'al1' }, asin: 'B000', year: 1977, cdcover: `/covers/a-f/${name}.JPG`, label: 'Label' },
-  composer: { _id: { $oid: 'c1' }, display: 'C', value: 'c' },
-  ...extra,
-});
-
-test('getSiteHistory GETs /listener/track-history/ with credentials and maps tracks (default CDN, art, album, year)', async () => {
-  const f = fakeFetch({ '/listener/track-history/': { body: [historyItem('x'), historyItem('y', { album: undefined })] } });
-  const tracks = await createClient(f).getSiteHistory();
-  assert.equal(f.calls.length, 1);
-  assert.equal(f.calls[0].url, 'https://www.accuradio.com/listener/track-history/?l=32'); // without l the server returns only 5; 32 is its cap
-  assert.equal(f.calls[0].init.credentials, 'include');
-  assert.equal(f.calls[0].init.method, undefined); // plain GET
-  assert.deepEqual(tracks[0], {
-    title: 'Song x', artist: 'Artist x', album: '', duration: 201.7, year: 1977, // history items carry no album title
-    audioUrl: 'https://d1qg6pckcqcdk0.cloudfront.net/classicrock/x.m4a', secondaryUrl: null,
-    artUrl: 'https://cdn.accuradio.com/static/images/covers300/covers/a-f/x.jpg',
+// GET /c/m/json/channel/?s=2014 -> { user_channels: [...] }, same channel shape as the favorites
+// (docs/superpowers/specs/recon-accuradio-history.md).
+test('getChannelHistory GETs /c/m/json/channel/?s=2014 with credentials and maps channels like favorites', async () => {
+  const f = fakeFetch({
+    '/c/m/json/channel/': {
+      body: {
+        user_channels: [
+          { _id: { $oid: 'h1' }, oldid: 4605, andoid: 769, name: 'Five-Star Radio', description: 'd', related: [] },
+          { _id: { $oid: 'h2' }, uoldid: 77, andoid: 3, name: 'User Mix' },
+          { _id: { $oid: 'h3' }, andoid: 4, name: 'No Art' },
+        ],
+      },
+    },
   });
-  assert.deepEqual(tracks.map((t) => t.title), ['Song x', 'Song y']);
-  assert.equal(tracks[1].artUrl, null);
-  assert.equal(tracks[1].year, null);
+  const channels = await createClient(f).getChannelHistory();
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].url, 'https://www.accuradio.com/c/m/json/channel/?s=2014');
+  assert.equal(f.calls[0].init.credentials, 'include');
+  assert.equal(f.calls[0].init.method, undefined); // plain GET, read-only
+  assert.deepEqual(channels, [
+    { id: 'h1', andoid: 769, title: 'Five-Star Radio', art: 'https://images.accuradio.com/tiles/default/4605.jpg' },
+    { id: 'h2', andoid: 3, title: 'User Mix', art: 'https://images.accuradio.com/tiles/default/77.jpg' },
+    { id: 'h3', andoid: 4, title: 'No Art', art: null },
+  ]);
 });
 
-test('getSiteHistory: empty array is [], non-array/bad responses throw ApiError, items without fn are dropped', async () => {
-  assert.deepEqual(await createClient(fakeFetch({ '/track-history/': { body: [] } })).getSiteHistory(), []);
-  for (const body of [{ status: 'error' }, 'nope', null, { 0: 1 }]) {
-    await assert.rejects(createClient(fakeFetch({ '/track-history/': { body } })).getSiteHistory(), ApiError);
+test('getChannelHistory: empty list is [], a missing/non-array user_channels or bad response throws ApiError', async () => {
+  assert.deepEqual(await createClient(fakeFetch({ '/c/m/json/channel/': { body: { user_channels: [] } } })).getChannelHistory(), []);
+  for (const body of [{}, { user_channels: 'x' }, { user_channels: null }, [], 'nope', null, { status: 'error' }]) {
+    await assert.rejects(createClient(fakeFetch({ '/c/m/json/channel/': { body } })).getChannelHistory(), ApiError, JSON.stringify(body));
   }
-  await assert.rejects(createClient(fakeFetch({ '/track-history/': { status: 500, body: '{}' } })).getSiteHistory(), ApiError);
-  await assert.rejects(createClient(fakeFetch({ '/track-history/': { body: '<html>' } })).getSiteHistory(), ApiError);
-  const tracks = await createClient(fakeFetch({ '/track-history/': { body: [historyItem('x', { fn: undefined }), historyItem('ok')] } })).getSiteHistory();
-  assert.deepEqual(tracks.map((t) => t.title), ['Song ok']);
+  await assert.rejects(createClient(fakeFetch({ '/c/m/json/channel/': { status: 500, body: '{}' } })).getChannelHistory(), ApiError);
+  await assert.rejects(createClient(fakeFetch({ '/c/m/json/channel/': { body: '<html>' } })).getChannelHistory(), ApiError);
+});
+
+test('getChannelHistory drops items without an _id and has no site-history (song) endpoint any more', async () => {
+  const f = fakeFetch({ '/c/m/json/channel/': { body: { user_channels: [{ name: 'broken' }, { _id: { $oid: 'ok' }, oldid: 1, andoid: 1, name: 'Ok' }] } } });
+  const client = createClient(f);
+  assert.deepEqual((await client.getChannelHistory()).map((c) => c.id), ['ok']);
+  assert.equal(client.getSiteHistory, undefined);
 });
 
 test('isTrustedUrl accepts only https urls on trusted hosts', () => {

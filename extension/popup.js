@@ -136,7 +136,7 @@ function playTrackDirectly(track) {
   command({ type: 'playTrack', track });
 }
 
-// ---- History tab: the account's song history from AccuRadio (read-only) ----
+// ---- History tab: the account's channel history from AccuRadio (read-only) ----
 let historyLoadId = 0;
 
 function showHistory(part) {
@@ -147,42 +147,11 @@ function showHistory(part) {
   if (part !== 'list') $('history-list').replaceChildren();
 }
 
-const REPLAY_ICON = 'M8 5.5v13a.8.8 0 0 0 1.2.7l10.5-6.5a.8.8 0 0 0 0-1.4L9.2 4.8A.8.8 0 0 0 8 5.5Z';
-
-function renderSiteHistory(tracks) {
-  if (!tracks.length) return showHistory('empty');
+function renderChannelHistory(channels) {
+  if (!channels.length) return showHistory('empty');
   showHistory('list');
-  const list = $('history-list');
-  for (const track of tracks) {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'history-item';
-    const text = document.createElement('span');
-    text.className = 'played-text';
-    const detail = [track.album, track.year].filter(Boolean).join(' · ');
-    for (const [cls, value] of [['h-title', track.title], ['h-artist', track.artist], ['h-meta', detail]]) {
-      if (!value) continue;
-      const line = document.createElement('div');
-      line.className = cls;
-      line.textContent = value;
-      text.append(line);
-    }
-    const replay = document.createElement('span');
-    replay.className = 'replay';
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', REPLAY_ICON);
-    svg.append(path);
-    const label = document.createElement('span');
-    label.className = 'sr-only';
-    label.textContent = 'Replay';
-    replay.append(svg, label);
-    row.append(makeTile(track.title, track.artUrl), text, replay);
-    row.addEventListener('click', () => playTrackDirectly(track));
-    list.append(row);
-  }
+  renderChannelCards($('history-list'), channels);
+  renderPlayer();
 }
 
 async function loadSiteHistory() {
@@ -193,9 +162,9 @@ async function loadSiteHistory() {
     const { loggedIn } = await client.getUserStatus();
     if (mine !== historyLoadId) return;
     if (!loggedIn) return showHistory('loggedOut');
-    const tracks = await client.getSiteHistory();
+    const channels = await client.getChannelHistory();
     if (mine !== historyLoadId) return;
-    renderSiteHistory(tracks);
+    renderChannelHistory(channels);
   } catch (err) {
     if (mine !== historyLoadId) return;
     $('history-error').textContent = err instanceof AccuRadio.ApiError ? UNAVAILABLE_MESSAGE : OFFLINE_MESSAGE;
@@ -203,8 +172,8 @@ async function loadSiteHistory() {
   }
 }
 
-function renderFavorites(channels) {
-  const list = $('favorites');
+// Channel cards, shared by Favorites and History: click starts the channel.
+function renderChannelCards(list, channels) {
   list.replaceChildren();
   for (const channel of channels) {
     const button = document.createElement('button');
@@ -219,6 +188,10 @@ function renderFavorites(channels) {
     button.addEventListener('click', () => playChannel(channel));
     list.append(button);
   }
+}
+
+function renderFavorites(channels) {
+  renderChannelCards($('favorites'), channels);
   $('favorites-empty').hidden = channels.length > 0;
   $('favorites-section').hidden = false;
   renderPlayer();

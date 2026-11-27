@@ -1,5 +1,11 @@
 # Recon: AccuRadio History
 
+## Channel history (VERIFIED, USED by the extension: the popup's History tab)
+`GET https://www.accuradio.com/c/m/json/channel/?s=2014` (the call behind the site's /history/ page; credentials included, session cookie, no CSRF) returns JSON `{ user_channels: [Channel...] }`: 38 items for the test account, most recent first as the site shows them; `related` may be absent or empty. Each item has the same channel object shape as `/c/m/json/favorites/` (`name`, `_id:{$oid}`, `andoid`, `oldid`, `uoldid`, ...), so the extension reuses `mapChannel` and starts a history channel with the same `play {channel}` as a favorite. Read-only; the extension never writes to the site. (This supersedes the INFERRED "source of channel history list not found" note in section 1 below.)
+
+## Song history (NOT USED by the extension)
+Everything below this line describes the site's "Song History" page and `/listener/track-history/`. It is song history, not used by the extension (the History tab shows channels); kept as reference only.
+
 ## Two history concepts (VERIFIED)
 1. https://www.accuradio.com/history/ ("My History", channel history): React SPA page. Its two ChannelList containers were EMPTY in the DOM for this account (0 children), no history XHR fired; only /listener/user-five-star/ and accuradio.com/demographics. It has a link "View Your Song History ->" to /track-history/. Source of channel history list not found (INFERRED: client-side/other source; not resolved).
 2. https://www.accuradio.com/track-history/ ("Song History", the track list the user wants). On load it fires:
