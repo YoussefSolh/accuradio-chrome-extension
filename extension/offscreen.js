@@ -98,6 +98,29 @@ function start(channel) {
   return playNext();
 }
 
+// Plays one track with no channel (e.g. replayed from the site history); when it ends the player goes idle.
+function startTrack(raw) {
+  const track = {
+    title: raw.title,
+    artist: raw.artist,
+    album: raw.album || '',
+    year: typeof raw.year === 'number' ? raw.year : null,
+    duration: typeof raw.duration === 'number' ? raw.duration : 0,
+    audioUrl: raw.audioUrl,
+    secondaryUrl: raw.secondaryUrl || null,
+    artUrl: raw.artUrl || null,
+  };
+  holding = false;
+  generation++;
+  clearAudio();
+  queue = [];
+  failures = 0;
+  secondaryTried = false;
+  setState({ status: 'loading', channel: null, track, error: null });
+  audio.src = track.audioUrl;
+  startPlayback(generation);
+}
+
 function skip() {
   if (!state.channel || state.status === 'idle') return;
   holding = false;
@@ -109,18 +132,21 @@ function skip() {
 
 function recordPlayed() {
   const { channel, track } = state;
-  if (!channel || !track || recordedTrack === track) return;
+  if (!track || recordedTrack === track) return;
   recordedTrack = track;
+  // A track played without a channel (replayed from the site history) is recorded under the channel id
+  // 'history' with its audioUrl, so the Played songs list can replay it directly.
   chrome.runtime.sendMessage({
     type: 'record',
     entry: {
-      channelId: channel.id,
-      andoid: channel.andoid,
-      channelTitle: channel.title,
-      channelArt: channel.art,
+      channelId: channel ? channel.id : 'history',
+      andoid: channel ? channel.andoid : 0,
+      channelTitle: channel ? channel.title : 'From your history',
+      channelArt: channel ? channel.art : null,
       title: track.title,
       artist: track.artist,
       artUrl: track.artUrl,
+      ...(channel ? {} : { audioUrl: track.audioUrl }),
       playedAt: Date.now(),
     },
   }).catch(() => {});
@@ -143,6 +169,10 @@ audio.addEventListener('ended', () => {
   if (holding || !sourceIsCurrent()) return;
   generation++;
   clearAudio();
+  if (!state.channel) {
+    setState({ status: 'idle', track: null, error: null });
+    return;
+  }
   playNext();
 });
 
@@ -155,8 +185,8 @@ audio.addEventListener('error', () => {
     if (!holding) startPlayback(generation);
     return;
   }
-  if (++failures >= MAX_TRACK_FAILURES) {
-    fail({ code: 'playback', message: 'This channel could not be played. Try again later.' });
+  if (!state.channel || ++failures >= MAX_TRACK_FAILURES) {
+    fail({ code: 'playback', message: state.channel ? 'This channel could not be played. Try again later.' : 'This song could not be played. Try again later.' });
   } else {
     generation++;
     clearAudio();
@@ -174,6 +204,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'play':
       if (typeof msg.volume === 'number') setVolume(msg.volume, false);
       start(msg.channel);
+      break;
+    case 'playTrack':
+      if (typeof msg.volume === 'number') setVolume(msg.volume, false);
+      startTrack(msg.track);
       break;
     case 'next':
       skip();

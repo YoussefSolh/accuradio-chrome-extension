@@ -1,11 +1,11 @@
 // Stateless router. Player state lives in the offscreen document so it survives service worker
 // restarts; this worker only creates that document and forwards commands to it.
-importScripts('lib/messages.js');
+importScripts('lib/accuradio.js', 'lib/messages.js');
 
 // Matches the AccuRadio site: volume starts at 70% (range 0-100%).
 const DEFAULT_VOLUME = 0.7;
 const IDLE_STATE = { status: 'idle', channel: null, track: null, error: null, volume: DEFAULT_VOLUME, muted: false };
-const COMMANDS = ['getState', 'play', 'pause', 'resume', 'next', 'volume', 'mute'];
+const COMMANDS = ['getState', 'play', 'pause', 'resume', 'next', 'volume', 'mute', 'playTrack'];
 const PLAYED_LIMIT = 50;
 
 let creating = null;
@@ -38,7 +38,7 @@ async function handle(msg) {
     msg = { ...msg, value: Math.min(1, Math.max(0, msg.value)) };
     await chrome.storage.local.set({ volume: msg.value });
   }
-  if (msg.type === 'play') {
+  if (msg.type === 'play' || msg.type === 'playTrack') {
     await ensureOffscreen();
     msg = { ...msg, volume: await storedVolume() };
   } else if (!(await hasOffscreen())) {

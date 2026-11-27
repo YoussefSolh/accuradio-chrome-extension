@@ -277,6 +277,7 @@ test('tabs: Favorites selected by default, arrow keys/Home/End move selection an
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('[role=tablist]')).toBeVisible();
   const fav = popup.locator('#tab-favorites');
+  const site = popup.locator('#tab-history');
   const hist = popup.locator('#tab-played');
   await expect(fav).toHaveAttribute('role', 'tab');
   await expect(fav).toHaveAttribute('aria-selected', 'true');
@@ -286,6 +287,9 @@ test('tabs: Favorites selected by default, arrow keys/Home/End move selection an
   await expect(popup.locator('#played-panel')).toHaveAttribute('role', 'tabpanel');
 
   await fav.focus();
+  await popup.keyboard.press('ArrowRight');
+  await expect(site).toHaveAttribute('aria-selected', 'true');
+  await expect(popup.locator('#history-panel')).toBeVisible();
   await popup.keyboard.press('ArrowRight');
   await expect(hist).toHaveAttribute('aria-selected', 'true');
   await expect(hist).toBeFocused();
@@ -419,19 +423,19 @@ test('manifest requests host access to www.accuradio.com only', async () => {
   expect(manifest.host_permissions).toEqual(['https://www.accuradio.com/*']);
 });
 
-test('the tab is labelled "Played songs" and the old History names are free', async ({ api, context, extensionId }) => {
+test('the local tab is labelled "Played songs" and does not reuse the old ids', async ({ api, context, extensionId }) => {
   loggedIn(api);
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('#tab-played')).toHaveText('Played songs');
   await popup.locator('#tab-played').click();
   await expect(popup.locator('#clear-played')).toBeHidden();
-  await expect(popup.locator('#tab-history, #history, #history-empty, #clear-history')).toHaveCount(0);
+  await expect(popup.locator('#history, #clear-history')).toHaveCount(0);
 });
 
-test('an old stored activeTab "history" falls back to Favorites', async ({ api, context, extensionId }) => {
+test('an unknown stored activeTab falls back to Favorites', async ({ api, context, extensionId }) => {
   loggedIn(api);
   const first = await openPopup(context, extensionId);
-  await first.evaluate(() => chrome.storage.local.set({ activeTab: 'history' }));
+  await first.evaluate(() => chrome.storage.local.set({ activeTab: 'bogus' }));
   await first.close();
   const second = await openPopup(context, extensionId);
   await expect(second.locator('#tab-favorites')).toHaveAttribute('aria-selected', 'true');

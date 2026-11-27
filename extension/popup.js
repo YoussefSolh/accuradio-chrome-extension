@@ -1,7 +1,7 @@
 const LOGIN_URL = 'https://www.accuradio.com/log-in';
 const OFFLINE_MESSAGE = 'You appear to be offline. Connect to the internet and try again.';
 const UNAVAILABLE_MESSAGE = 'AccuRadio did not respond as expected. Try again later.';
-const TABS = ['favorites', 'played'];
+const TABS = ['favorites', 'history', 'played'];
 
 const client = AccuRadio.createClient((url, init) => fetch(url, init));
 const $ = (id) => document.getElementById(id);
@@ -44,7 +44,7 @@ function renderPlayer() {
   if (active) {
     $('np-title').textContent = track ? track.title : '';
     $('np-artist').textContent = track ? track.artist : '';
-    $('np-channel').textContent = channel ? channel.title : '';
+    $('np-channel').textContent = channel ? channel.title : (track ? 'From your history' : '');
     const art = $('np-art');
     if (track && track.artUrl) art.src = track.artUrl;
     else art.removeAttribute('src');
@@ -131,6 +131,78 @@ function playChannel(channel) {
   command({ type: 'play', channel });
 }
 
+function playTrackDirectly(track) {
+  setPlayerState({ status: 'loading', channel: null, track, error: null, volume: playerState.volume, muted: playerState.muted, rev: playerState.rev });
+  command({ type: 'playTrack', track });
+}
+
+// ---- History tab: the account's song history from AccuRadio (read-only) ----
+let historyLoadId = 0;
+
+function showHistory(part) {
+  $('history-loading').hidden = part !== 'loading';
+  $('history-logged-out').hidden = part !== 'loggedOut';
+  $('history-error').hidden = part !== 'error';
+  $('history-empty').hidden = part !== 'empty';
+  if (part !== 'list') $('history-list').replaceChildren();
+}
+
+const REPLAY_ICON = 'M8 5.5v13a.8.8 0 0 0 1.2.7l10.5-6.5a.8.8 0 0 0 0-1.4L9.2 4.8A.8.8 0 0 0 8 5.5Z';
+
+function renderSiteHistory(tracks) {
+  if (!tracks.length) return showHistory('empty');
+  showHistory('list');
+  const list = $('history-list');
+  for (const track of tracks) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'history-item';
+    const text = document.createElement('span');
+    text.className = 'played-text';
+    const detail = [track.album, track.year].filter(Boolean).join(' · ');
+    for (const [cls, value] of [['h-title', track.title], ['h-artist', track.artist], ['h-meta', detail]]) {
+      if (!value) continue;
+      const line = document.createElement('div');
+      line.className = cls;
+      line.textContent = value;
+      text.append(line);
+    }
+    const replay = document.createElement('span');
+    replay.className = 'replay';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', REPLAY_ICON);
+    svg.append(path);
+    const label = document.createElement('span');
+    label.className = 'sr-only';
+    label.textContent = 'Replay';
+    replay.append(svg, label);
+    row.append(makeTile(track.title, track.artUrl), text, replay);
+    row.addEventListener('click', () => playTrackDirectly(track));
+    list.append(row);
+  }
+}
+
+async function loadSiteHistory() {
+  const mine = ++historyLoadId;
+  showHistory('loading');
+  try {
+    if (!navigator.onLine) throw new TypeError('offline');
+    const { loggedIn } = await client.getUserStatus();
+    if (mine !== historyLoadId) return;
+    if (!loggedIn) return showHistory('loggedOut');
+    const tracks = await client.getSiteHistory();
+    if (mine !== historyLoadId) return;
+    renderSiteHistory(tracks);
+  } catch (err) {
+    if (mine !== historyLoadId) return;
+    $('history-error').textContent = err instanceof AccuRadio.ApiError ? UNAVAILABLE_MESSAGE : OFFLINE_MESSAGE;
+    showHistory('error');
+  }
+}
+
 function renderFavorites(channels) {
   const list = $('favorites');
   list.replaceChildren();
@@ -183,9 +255,14 @@ function renderPlayed() {
       text.append(line);
     }
     row.append(makeTile(entry.title, entry.artUrl || entry.channelArt), text);
-    row.addEventListener('click', () => playChannel({
-      id: entry.channelId, andoid: entry.andoid, title: entry.channelTitle, art: entry.channelArt,
-    }));
+    row.addEventListener('click', () => {
+      if (entry.audioUrl) {
+        // played without a channel (replayed from the site history): replay just that track
+        playTrackDirectly({ title: entry.title, artist: entry.artist, album: '', year: null, duration: 0, audioUrl: entry.audioUrl, secondaryUrl: null, artUrl: entry.artUrl });
+      } else {
+        playChannel({ id: entry.channelId, andoid: entry.andoid, title: entry.channelTitle, art: entry.channelArt });
+      }
+    });
     list.append(row);
   }
   $('played-empty').hidden = played.length > 0;
@@ -202,6 +279,7 @@ function selectTab(name, { focus = false, save = true } = {}) {
     if (selected && focus) button.focus();
   }
   if (name === 'played') renderPlayed();
+  if (name === 'history') loadSiteHistory();
   if (save) chrome.storage.local.set({ activeTab: name }).catch(() => {});
 }
 
@@ -210,6 +288,7 @@ function currentTab() {
 }
 
 $('tab-favorites').addEventListener('click', () => selectTab('favorites'));
+$('tab-history').addEventListener('click', () => selectTab('history'));
 $('tab-played').addEventListener('click', () => selectTab('played'));
 document.querySelector('[role=tablist]').addEventListener('keydown', (event) => {
   const index = TABS.indexOf(currentTab());

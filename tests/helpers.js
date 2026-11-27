@@ -35,6 +35,15 @@ const rawSong = (name, extra = {}) => ({
   album: { title: `Album ${name}`, cdcover: `/covers/a-f/${name}.jpg` },
   ...extra,
 });
+// Shaped like GET /listener/track-history/ items (docs/superpowers/specs/recon-accuradio-history.md):
+// no timestamp, no channel, no `primary`, album without a title.
+const rawHistoryTrack = (name, extra = {}) => ({
+  _id: { $oid: `h-${name}` }, title: `Hist ${name}`, track_artist: `Hartist ${name}`, artist: { $oid: 'a1' }, oldid: 1234,
+  duration: 201.7, fn: `stub/h-${name}`,
+  album: { _id: { $oid: 'al1' }, asin: 'B000', year: 1977, cdcover: `/covers/a-f/${name}.jpg`, label: 'Label' },
+  composer: { _id: { $oid: 'c1' }, display: 'C', value: 'c' },
+  ...extra,
+});
 const rawAd = () => ({
   title: 'sweeper', track_artist: 'runspot', ad_source: 'adswizz',
   fn: 'https://www.accuradio.com/static/xml/blank.xml', fn_as: 'https://example.invalid/vast.xml',
@@ -56,6 +65,9 @@ async function startStub(initial = {}) {
     playlist: [],          // array of raw items, or an object such as {status:'error', reason:'...'}, or fn(pathname)
     audioSeconds: 30,      // number, or fn(url) -> seconds
     failAudio: null,       // optional fn(url) -> true to answer a primary-CDN audio request with 404
+    siteHistory: [],       // array served by GET /listener/track-history/ (or fn(), or a non-array body)
+    siteHistoryStatus: 200, // HTTP status for that endpoint
+    wwwRequests: [],       // every request to www.accuradio.com as {method, url}
     playlistDelay: 0,      // ms to hold each playlist response
     playlistResponses: 0,  // playlist responses actually sent
     secondaryRequests: [],
@@ -97,6 +109,21 @@ async function startStub(initial = {}) {
         return res.end(PNG_1PX);
       }
       if (host === 'www.accuradio.com') {
+        api.wwwRequests.push({ method: req.method, url: req.url });
+        if (pathname === '/listener/track-history/') {
+          if (api.siteHistoryStatus !== 200) {
+            res.writeHead(api.siteHistoryStatus);
+            return res.end();
+          }
+          // Mirrors the real server: `l` caps the item count at 32, without it only 5 come back, a non-numeric `l` is a 500.
+          const l = new URL(req.url, 'https://x').searchParams.get('l');
+          if (l !== null && !/^\d+$/.test(l)) {
+            res.writeHead(500);
+            return res.end();
+          }
+          const body = typeof api.siteHistory === 'function' ? api.siteHistory() : api.siteHistory;
+          return json(res, Array.isArray(body) ? body.slice(0, l === null ? 5 : Math.min(Number(l), 32)) : body);
+        }
         if (pathname === '/listener/user-status/') return json(res, { logged_in: api.loggedIn });
         if (pathname === '/c/m/json/favorites/') return json(res, { status: 'ok', channels: api.favorites });
         if (pathname.startsWith('/playlist/json/')) {
@@ -159,4 +186,4 @@ async function stopServiceWorker(context, page, timeoutMs = 10000) {
     'the extension service worker to stop');
 }
 
-module.exports = { stopServiceWorker, startStub, rawChannel, rawSong, rawAd, wav, send, AUDIO_HOST, SECONDARY_BASE };
+module.exports = { stopServiceWorker, startStub, rawChannel, rawSong, rawHistoryTrack, rawAd, wav, send, AUDIO_HOST, SECONDARY_BASE };
