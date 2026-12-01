@@ -42,14 +42,24 @@ function fakeFetch(routes) {
 
 test('getUserStatus: anonymous response is loggedIn false', async () => {
   const f = fakeFetch({ '/listener/user-status/': { body: { logged_in: false } } });
-  assert.deepEqual(await createClient(f).getUserStatus(), { loggedIn: false });
+  assert.deepEqual(await createClient(f).getUserStatus(), { loggedIn: false, accountId: null });
   assert.equal(f.calls[0].url, 'https://www.accuradio.com/listener/user-status/');
   assert.equal(f.calls[0].init.credentials, 'include');
 });
 
 test('getUserStatus: logged-in response is loggedIn true', async () => {
-  const f = fakeFetch({ '/listener/user-status/': { body: { logged_in: true, username: 'x', unique_id: 'u' } } });
-  assert.deepEqual(await createClient(f).getUserStatus(), { loggedIn: true });
+  const f = fakeFetch({ '/listener/user-status/': { body: { logged_in: true, unique_id: 'stub-a' } } });
+  assert.deepEqual(await createClient(f).getUserStatus(), { loggedIn: true, accountId: 'stub-a' });
+});
+
+test('getUserStatus: accountId accepts non-empty strings and numbers only', async () => {
+  const status = async (unique_id) => (await createClient(fakeFetch({
+    '/listener/user-status/': { body: { logged_in: true, unique_id } } })).getUserStatus()).accountId;
+  assert.equal(await status('abc'), 'abc');
+  assert.equal(await status(12345), '12345');
+  for (const bad of ['', null, undefined, {}, [], true, NaN]) assert.equal(await status(bad), null);
+  const out = await createClient(fakeFetch({ '/listener/user-status/': { body: { logged_in: false, unique_id: 7 } } })).getUserStatus();
+  assert.equal(out.accountId, null);
 });
 
 test('getUserStatus: non-JSON or HTTP error throws ApiError', async () => {

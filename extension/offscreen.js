@@ -14,6 +14,8 @@ let generation = 0; // bumped on every play/next so stale async results are igno
 let failures = 0;
 let holding = false; // the user paused: nothing may start playing until they resume
 let secondaryTried = false; // the current track already fell back to its secondary CDN
+const mediaSession = navigator.mediaSession;
+let metadataTrack = null;
 
 function clearAudio() {
   audio.pause();
@@ -36,7 +38,23 @@ let rev = Date.now();
 
 function setState(patch) {
   state = { ...state, ...patch, rev: ++rev };
+  updateMediaSession();
   chrome.runtime.sendMessage({ type: 'state', state }).catch(() => {});
+}
+
+function updateMediaSession() {
+  if (!mediaSession) return;
+  const { status, track, channel } = state;
+  if (track !== metadataTrack) {
+    metadataTrack = track;
+    mediaSession.metadata = track ? new MediaMetadata({
+      title: track.title,
+      artist: track.artist,
+      album: channel ? `AccuRadio · ${channel.title}` : 'AccuRadio',
+      artwork: track.artUrl ? [{ src: track.artUrl }] : [],
+    }) : null;
+  }
+  mediaSession.playbackState = status === 'playing' || status === 'paused' ? status : 'none';
 }
 
 function describeError(err) {
@@ -126,7 +144,7 @@ function skip() {
   holding = false;
   generation++;
   clearAudio();
-  setState({ status: 'loading' });
+  setState({ status: 'loading', track: null });
   return playNext();
 }
 
@@ -156,6 +174,50 @@ function setVolume(value, unmute = true) {
   audio.volume = Math.min(1, Math.max(0, Number(value) || 0));
   if (unmute && audio.volume > 0 && audio.muted) audio.muted = false;
   setState({ volume: audio.volume, muted: audio.muted });
+}
+
+function pause() {
+  if (state.status !== 'playing' && state.status !== 'loading') return;
+  holding = true;
+  audio.pause();
+  setState({ status: 'paused' });
+}
+
+function resume() {
+  if (state.status !== 'paused') return;
+  holding = false;
+  if (sourceIsCurrent()) audio.play().catch(() => {});
+  else setState({ status: 'loading' }); // a pending playlist starts playing when it arrives
+}
+
+function stop() {
+  generation++;
+  holding = false;
+  queue = [];
+  recordedTrack = null;
+  failures = 0;
+  secondaryTried = false;
+  clearAudio();
+  setState({ status: 'idle', channel: null, track: null, error: null });
+}
+
+const mediaActions = { play: resume, pause, stop, nexttrack: skip };
+if (mediaSession) {
+  for (const [action, handler] of Object.entries(mediaActions)) {
+    mediaSession.setActionHandler(action, handler);
+  }
+}
+
+for (const event of ['pause', 'play']) {
+  audio.addEventListener(event, () => {
+    if (event === 'play' && !holding) return; // requested playback still waits for 'playing'
+    const status = PlayerSync.nextStateOnMediaEvent(state.status, event, {
+      current: sourceIsCurrent(), paused: audio.paused, ended: audio.ended, ownPause: holding,
+    });
+    if (status === state.status) return;
+    holding = status === 'paused';
+    setState({ status });
+  });
 }
 
 audio.addEventListener('playing', () => {
@@ -202,10 +264,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   switch (msg.type) {
     case 'play':
+      if (typeof msg.muted === 'boolean') audio.muted = msg.muted;
       if (typeof msg.volume === 'number') setVolume(msg.volume, false);
       start(msg.channel);
       break;
     case 'playTrack':
+      if (typeof msg.muted === 'boolean') audio.muted = msg.muted;
       if (typeof msg.volume === 'number') setVolume(msg.volume, false);
       startTrack(msg.track);
       break;
@@ -213,18 +277,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       skip();
       break;
     case 'pause':
-      if (state.status === 'playing' || state.status === 'loading') {
-        holding = true;
-        audio.pause();
-        setState({ status: 'paused' });
-      }
+      pause();
       break;
     case 'resume':
-      if (state.status === 'paused') {
-        holding = false;
-        if (state.track && audio.getAttribute('src')) audio.play().catch(() => {});
-        else setState({ status: 'loading' }); // the playlist is still being fetched; it starts playing when it arrives
-      }
+      resume();
+      break;
+    case 'stop':
+      stop();
       break;
     case 'volume':
       setVolume(msg.value);

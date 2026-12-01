@@ -103,7 +103,10 @@
     return {
       async getUserStatus() {
         const body = await getJson('/listener/user-status/');
-        return { loggedIn: !!(body && body.logged_in) };
+        const loggedIn = !!body?.logged_in;
+        const id = loggedIn ? body.unique_id : null;
+        const accountId = typeof id === 'string' && id ? id : (typeof id === 'number' && Number.isFinite(id) ? String(id) : null);
+        return { loggedIn, accountId };
       },
       async getFavorites() {
         const body = await getJson('/c/m/json/favorites/');

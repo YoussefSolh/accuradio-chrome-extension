@@ -33,7 +33,6 @@
 html { background: var(--ink-2); }
 body {
   width: 380px;
-  height: 560px;
   margin: 0;
   display: flex;
   flex-direction: column;
@@ -42,6 +41,19 @@ body {
   background: linear-gradient(180deg, var(--ink) 0%, var(--ink-2) 100%);
   overflow: hidden;
 }
+
+body:has(#btn-browse[aria-expanded="true"]) { height: 560px; }
+#browse-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+#btn-browse {
+  display: flex; flex: none; align-items: center; justify-content: center; gap: 8px;
+  padding: 9px 16px; border: 0; border-top: 1px solid var(--line);
+  background: var(--ink); cursor: pointer;
+}
+#btn-browse:focus-visible { outline-offset: -3px; }
+#btn-browse:hover { background: var(--panel); }
+#btn-browse svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+#btn-browse[aria-expanded="true"] svg { transform: rotate(180deg); }
+#cache-note { color: var(--muted); font-size: 12px; margin: 6px 16px 0; }
 
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -109,8 +121,8 @@ button.channel.current { border-color: var(--accent); background: linear-gradien
 .ghost { display: block; margin: 12px auto 0; padding: 7px 16px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
 .ghost:hover { color: var(--text); border-color: var(--muted); }
 
-/* now-playing bar, pinned to the bottom */
-.bar { flex: none; padding: 12px 16px 14px; border-top: 1px solid var(--line); background: linear-gradient(180deg, #3f1c45, #33163a); box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.35); }
+/* Now-playing bar */
+.bar { flex: none; padding: 12px 16px 14px; border-top: 1px solid var(--line); background: linear-gradient(180deg, #3f1c45, #33163a); }
 .bar-info { display: flex; align-items: center; gap: 12px; }
 .art { position: relative; flex: none; width: 52px; height: 52px; border-radius: 10px; overflow: hidden; background: var(--panel); }
 .art::before { content: "\266B"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 22px; }
@@ -132,6 +144,7 @@ button.channel.current { border-color: var(--accent); background: linear-gradien
 .round.primary { width: 46px; height: 46px; background: var(--primary); color: var(--text); box-shadow: 0 0 0 2px var(--accent); }
 .round.primary:hover { background: var(--primary-hi); }
 .round.primary svg { width: 24px; height: 24px; }
+.round:disabled { opacity: 0.45; cursor: default; }
 #btn-mute svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #btn-playpause[data-state="paused"] .i-pause, #btn-playpause:not([data-state="paused"]) .i-play { display: none; }
 #btn-mute[data-muted="true"] .i-vol, #btn-mute:not([data-muted="true"]) .i-muted { display: none; }

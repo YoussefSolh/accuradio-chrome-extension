@@ -1,11 +1,12 @@
 const { test, expect } = require('./fixtures');
-const { rawChannel, rawSong, send } = require('./helpers');
+const { rawChannel, rawSong, send, openBrowse } = require('./helpers');
 
 const HISTORY_PATH = '/c/m/json/channel/?s=2014';
 
 const openPopup = async (context, extensionId) => {
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await openBrowse(popup);
   return popup;
 };
 const loggedIn = (api) => {
@@ -100,7 +101,7 @@ test('clicking a History channel starts that channel and highlights it like a fa
   await expect(popup.locator('#history-list button.channel', { hasText: 'Twang' })).not.toHaveClass(/current/);
 });
 
-test('History is fetched when selected (and on open when it was the active tab), never polled', async ({ api, context, extensionId }) => {
+test('History is fetched when shown and stale, never polled', async ({ api, context, extensionId }) => {
   loggedIn(api);
   api.channelHistory = [rawChannel('Bluegrass', 2)];
   const first = await openPopup(context, extensionId);
@@ -108,11 +109,17 @@ test('History is fetched when selected (and on open when it was the active tab),
   await first.locator('#tab-history').click();
   await expect(first.locator('#history-list button.channel')).toHaveCount(1);
   expect(historyRequests(api).map((r) => r.url)).toEqual([HISTORY_PATH]);
+  await expect.poll(() => first.evaluate(async () => (await chrome.storage.local.get('cache:history'))['cache:history'])).toBeDefined();
+  await first.evaluate(async () => {
+    const key = 'cache:history';
+    const { [key]: entry } = await chrome.storage.local.get(key);
+    await chrome.storage.local.set({ [key]: { ...entry, fetchedAt: Date.now() - 180000 } });
+  });
   await first.close();
   const second = await openPopup(context, extensionId);
   await expect(second.locator('#tab-history')).toHaveAttribute('aria-selected', 'true');
   await expect(second.locator('#history-list button.channel')).toHaveCount(1);
-  expect(historyRequests(api)).toHaveLength(2);
+  await expect.poll(() => historyRequests(api).length).toBe(2);
   await second.waitForTimeout(800);
   expect(historyRequests(api)).toHaveLength(2);
   expect(historyRequests(api).every((r) => r.url === HISTORY_PATH && r.method === 'GET')).toBe(true);
@@ -162,7 +169,8 @@ test('a direct track plays with no channel, shows "From your history", and goes 
   await expect(popup.locator('#np-channel')).toHaveText('From your history');
   expect(api.audioRequests.some((u) => u.includes('/stub/direct.m4a'))).toBe(true);
   await expect.poll(async () => (await send(popup, { type: 'getState' })).status, { timeout: 15000 }).toBe('idle');
-  await expect(popup.locator('#now-playing')).toBeHidden();
+  await expect(popup.locator('#np-title')).toHaveText('Nothing playing');
+  await expect(popup.locator('#btn-playpause')).toBeDisabled();
   await popup.waitForTimeout(500);
   expect(api.playlistRequests).toEqual([]);
 });

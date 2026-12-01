@@ -1,11 +1,11 @@
 // Stateless router. Player state lives in the offscreen document so it survives service worker
 // restarts; this worker only creates that document and forwards commands to it.
-importScripts('lib/accuradio.js', 'lib/messages.js');
+importScripts('lib/accuradio.js', 'lib/messages.js', 'lib/cache.js');
 
 // Matches the AccuRadio site: volume starts at 70% (range 0-100%).
 const DEFAULT_VOLUME = 0.7;
 const IDLE_STATE = { status: 'idle', channel: null, track: null, error: null, volume: DEFAULT_VOLUME, muted: false };
-const COMMANDS = ['getState', 'play', 'pause', 'resume', 'next', 'volume', 'mute', 'playTrack'];
+const COMMANDS = ['getState', 'play', 'pause', 'resume', 'stop', 'next', 'volume', 'mute', 'playTrack'];
 const PLAYED_LIMIT = 50;
 
 let creating = null;
@@ -33,17 +33,28 @@ async function storedVolume() {
   return typeof volume === 'number' ? Math.min(1, Math.max(0, volume)) : DEFAULT_VOLUME;
 }
 
+// The mute flag is persisted like the volume, so it also applies while no player exists.
+async function storedMuted() {
+  const { muted } = await chrome.storage.local.get('muted');
+  return muted === true;
+}
+
 async function handle(msg) {
   if (msg.type === 'volume') {
     msg = { ...msg, value: Math.min(1, Math.max(0, msg.value)) };
-    await chrome.storage.local.set({ volume: msg.value });
+    await chrome.storage.local.set({ volume: msg.value, ...(msg.value > 0 ? { muted: false } : {}) });
+  } else if (msg.type === 'mute') {
+    await chrome.storage.local.set({ muted: msg.muted });
   }
   if (msg.type === 'play' || msg.type === 'playTrack') {
     await ensureOffscreen();
-    msg = { ...msg, volume: await storedVolume() };
-  } else if (!(await hasOffscreen())) {
-    return { ...IDLE_STATE, volume: await storedVolume() };
+    const state = await chrome.runtime.sendMessage({ ...msg, volume: await storedVolume(), muted: await storedMuted(), target: 'offscreen' });
+    // The site's channel history changes once something plays, so its saved copy must be revalidated.
+    if (state && state.status !== 'error') await ChannelCache.markStale(chrome.storage.local, 'history').catch(() => {});
+    return state;
   }
+  // No player: volume and mute only live in storage and are applied on the next play (no offscreen document is created).
+  if (!(await hasOffscreen())) return { ...IDLE_STATE, volume: await storedVolume(), muted: await storedMuted() };
   return chrome.runtime.sendMessage({ ...msg, target: 'offscreen' });
 }
 

@@ -52,6 +52,11 @@ const HOSTS = [
 async function startStub(initial = {}) {
   const api = {
     loggedIn: false,
+    accountId: 'stub-a',
+    userStatusStatus: 200,
+    favoritesDelay: 0,
+    favoritesStatus: 200,
+    historyDelay: 0,
     favorites: [],
     playlist: [],          // array of raw items, or an object such as {status:'error', reason:'...'}, or fn(pathname)
     audioSeconds: 30,      // number, or fn(url) -> seconds
@@ -67,8 +72,8 @@ async function startStub(initial = {}) {
     unexpected: [],
     ...initial,
   };
-  const json = (res, body) => {
-    res.writeHead(200, { 'content-type': 'text/html' }); // the real API labels JSON as text/html
+  const json = (res, body, status = 200) => {
+    res.writeHead(status, { 'content-type': 'text/html', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
   };
   const server = https.createServer(
@@ -107,10 +112,14 @@ async function startStub(initial = {}) {
             res.writeHead(api.channelHistoryStatus !== 200 ? api.channelHistoryStatus : 400);
             return res.end();
           }
-          return json(res, Array.isArray(api.channelHistory) ? { user_channels: api.channelHistory } : api.channelHistory);
+          const reply = () => json(res, Array.isArray(api.channelHistory) ? { user_channels: api.channelHistory } : api.channelHistory);
+          return api.historyDelay ? void setTimeout(reply, api.historyDelay) : reply();
         }
-        if (pathname === '/listener/user-status/') return json(res, { logged_in: api.loggedIn });
-        if (pathname === '/c/m/json/favorites/') return json(res, { status: 'ok', channels: api.favorites });
+        if (pathname === '/listener/user-status/') return json(res, { logged_in: api.loggedIn, unique_id: api.accountId }, api.userStatusStatus);
+        if (pathname === '/c/m/json/favorites/') {
+          const reply = () => json(res, { status: 'ok', channels: api.favorites }, api.favoritesStatus);
+          return api.favoritesDelay ? void setTimeout(reply, api.favoritesDelay) : reply();
+        }
         if (pathname.startsWith('/playlist/json/')) {
           api.playlistRequests.push(req.url);
           const body = typeof api.playlist === 'function' ? api.playlist(pathname) : api.playlist;
@@ -139,6 +148,33 @@ async function startStub(initial = {}) {
 
 // Send a runtime message from an extension page and return the response.
 const send = (page, msg) => page.evaluate((m) => chrome.runtime.sendMessage(m), msg);
+
+const openBrowse = (page) => page.locator('#btn-browse[aria-expanded="false"]').click();
+
+async function evaluateOffscreen(page, expression) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { targetInfos } = await cdp.send('Target.getTargets');
+    const url = new URL('offscreen.html', page.url()).href;
+    const target = targetInfos.find((info) => info.url === url);
+    if (!target) throw new Error('Offscreen target missing');
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: target.targetId });
+    const response = new Promise((resolve) => {
+      cdp.on('Target.receivedMessageFromTarget', (event) => {
+        if (event.sessionId === sessionId) resolve(JSON.parse(event.message));
+      });
+    });
+    await cdp.send('Target.sendMessageToTarget', {
+      sessionId,
+      message: JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }),
+    });
+    const { result, error } = await response;
+    if (error || result.exceptionDetails) throw new Error(JSON.stringify(error || result.exceptionDetails));
+    return result.result.value;
+  } finally {
+    await cdp.detach();
+  }
+}
 
 // Stop the extension's service worker via CDP and return its stopped version record.
 // Targets the extension's own worker by script URL (not "any worker"), first waits for that worker to
@@ -171,4 +207,4 @@ async function stopServiceWorker(context, page, timeoutMs = 10000) {
     'the extension service worker to stop');
 }
 
-module.exports = { stopServiceWorker, startStub, rawChannel, rawSong, rawAd, wav, send, AUDIO_HOST, SECONDARY_BASE };
+module.exports = { stopServiceWorker, startStub, rawChannel, rawSong, rawAd, wav, send, openBrowse, evaluateOffscreen, AUDIO_HOST, SECONDARY_BASE };

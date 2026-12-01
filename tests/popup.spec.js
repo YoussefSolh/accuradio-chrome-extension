@@ -1,11 +1,12 @@
 const { test, expect } = require('./fixtures');
-const { rawChannel, rawSong, rawAd, send } = require('./helpers');
+const { rawChannel, rawSong, rawAd, send, openBrowse } = require('./helpers');
 
 const LOGIN_URL = 'https://www.accuradio.com/log-in';
 
 const openPopup = async (context, extensionId) => {
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await openBrowse(popup);
   return popup;
 };
 
@@ -25,7 +26,8 @@ test('logged out: shows #state-logged-out, no favorites, no error', async ({ api
   await expect(popup.locator('#state-logged-out')).toBeVisible();
   await expect(popup.locator('#open-login')).toBeVisible();
   await expect(popup.locator('#favorites')).toBeHidden();
-  await expect(popup.locator('#now-playing')).toBeHidden();
+  await expect(popup.locator('#np-title')).toHaveText('Nothing playing');
+  await expect(popup.locator('#btn-playpause')).toBeDisabled();
   await expect(popup.locator('#error-message')).toBeHidden();
   expect(api.unexpected).toEqual([]);
 });
@@ -70,7 +72,8 @@ test('logged in: favorites render as channel buttons', async ({ api, context, ex
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('#favorites button.channel')).toHaveText(['Twang', 'Bluegrass']);
   await expect(popup.locator('#state-logged-out')).toBeHidden();
-  await expect(popup.locator('#now-playing')).toBeHidden();
+  await expect(popup.locator('#np-title')).toHaveText('Nothing playing');
+  await expect(popup.locator('#btn-playpause')).toBeDisabled();
   await expect(popup.locator('#error-message')).toBeHidden();
 });
 
@@ -146,7 +149,9 @@ test('now-playing still shows when reopened offline', async ({ api, context, ext
   await context.setOffline(true);
   const second = await openPopup(context, extensionId);
   await expect(second.locator('#np-title')).toHaveText('Song a');
-  await expect(second.locator('#error-message')).toBeVisible();
+  // the saved favorites of the last verified account stand in for the unreachable site, flagged by the note
+  await expect(second.locator('#cache-note')).toBeVisible();
+  await expect(second.locator('#favorites button.channel', { hasText: 'Twang' })).toBeVisible();
 });
 
 test('ad placeholder items are never shown in the popup', async ({ api, context, extensionId }) => {
@@ -169,7 +174,8 @@ test('daily limit shows a readable #error-message and a later channel still play
   await popup.locator('button.channel', { hasText: 'Twang' }).click();
   await expect(popup.locator('#error-message')).toBeVisible();
   await expect(popup.locator('#error-message')).toContainText(/daily/i);
-  await expect(popup.locator('#now-playing')).toBeHidden();
+  await expect(popup.locator('#np-title')).toHaveText('Nothing playing');
+  await expect(popup.locator('#btn-playpause')).toBeDisabled();
 
   api.playlist = [rawSong('a')];
   await popup.locator('button.channel', { hasText: 'Bluegrass' }).click();
@@ -209,6 +215,7 @@ test('popup retries sendMessage when the service worker is still waking', async 
   const popup = await context.newPage();
   await failFirstSends(popup, 2);
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await openBrowse(popup);
   await popup.locator('button.channel', { hasText: 'Twang' }).click();
   await expect(popup.locator('#np-title')).toHaveText('Song a');
   await expect(popup.locator('#error-message')).toBeHidden();
@@ -404,7 +411,8 @@ test('a failed Play shows the error in #error-message instead of silently droppi
   await popup.locator('button.channel', { hasText: 'Twang' }).click();
   await expect(popup.locator('#error-message')).toBeVisible();
   await expect(popup.locator('#error-message')).toContainText(/could not start/i);
-  await expect(popup.locator('#now-playing')).toBeHidden();
+  await expect(popup.locator('#np-title')).toHaveText('Nothing playing');
+  await expect(popup.locator('#btn-playpause')).toBeDisabled();
 });
 
 test('art loads without CDN host permissions (element-based image loading)', async ({ api, context, extensionId }) => {

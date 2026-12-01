@@ -8,12 +8,16 @@ const $ = (id) => document.getElementById(id);
 
 let playerState = { status: 'idle', channel: null, track: null, error: null, volume: 0.7, muted: false };
 let apiError = null;
-let loadId = 0;
+let commandError = null;
+let accountCheck;
+let verifiedAccount;
+const storage = chrome.storage.local;
+const lists = { favorites: {}, history: {} };
 let sliding = false;
 let played = [];
 
 function renderError() {
-  const message = (playerState.status === 'error' && playerState.error && playerState.error.message) || apiError;
+  const message = (playerState.status === 'error' && playerState.error && playerState.error.message) || commandError || apiError;
   $('error-message').textContent = message || '';
   $('error-message').hidden = !message;
 }
@@ -37,24 +41,33 @@ function renderVolume() {
   }
 }
 
+// A focused button that becomes disabled would drop focus to <body>; hand it to a control that stays enabled.
+function setDisabled(button, disabled) {
+  if (disabled && document.activeElement === button) {
+    const fallback = [$('btn-mute'), $('btn-browse')].find((el) => !el.disabled);
+    if (fallback) fallback.focus();
+  }
+  button.disabled = disabled;
+}
+
 function renderPlayer() {
   const { status, channel, track } = playerState;
   const active = status === 'loading' || status === 'playing' || status === 'paused';
-  $('now-playing').hidden = !active;
-  if (active) {
-    $('np-title').textContent = track ? track.title : '';
-    $('np-artist').textContent = track ? track.artist : '';
-    $('np-channel').textContent = channel ? channel.title : (track ? 'From your history' : '');
-    const art = $('np-art');
-    if (track && track.artUrl) art.src = track.artUrl;
-    else art.removeAttribute('src');
-    art.hidden = !(track && track.artUrl);
-    $('np-spinner').hidden = !(status === 'loading' && !track);
-    const paused = status === 'paused';
-    $('btn-playpause').setAttribute('aria-label', paused ? 'Play' : 'Pause');
-    $('btn-playpause').dataset.state = paused ? 'paused' : 'playing';
-    renderVolume();
-  }
+  $('np-title').textContent = track ? track.title : (active ? '' : 'Nothing playing');
+  $('np-artist').textContent = track ? track.artist : '';
+  $('np-channel').textContent = active ? (channel?.title || (track ? 'From your history' : '')) : '';
+  const art = $('np-art');
+  if (track?.artUrl) art.src = track.artUrl;
+  else art.removeAttribute('src');
+  art.hidden = !track?.artUrl;
+  $('np-spinner').hidden = !(status === 'loading' && !track);
+  const canPause = active && status !== 'paused';
+  $('btn-playpause').setAttribute('aria-label', canPause ? 'Pause' : 'Play');
+  $('btn-playpause').dataset.state = canPause ? 'playing' : 'paused';
+  setDisabled($('btn-playpause'), !active);
+  setDisabled($('btn-next'), !active || !channel);
+  setDisabled($('btn-stop'), !active);
+  renderVolume();
   for (const button of document.querySelectorAll('button.channel')) {
     const current = active && !!channel && button.dataset.channelId === channel.id;
     button.classList.toggle('current', current);
@@ -88,9 +101,11 @@ async function sendWithRetry(msg) {
 
 async function command(msg) {
   try {
-    setPlayerState(await sendWithRetry(msg));
+    const state = await sendWithRetry(msg);
+    commandError = null;
+    setPlayerState(state);
   } catch {
-    apiError = UNAVAILABLE_MESSAGE;
+    commandError = UNAVAILABLE_MESSAGE;
     renderError();
   }
 }
@@ -137,8 +152,6 @@ function playTrackDirectly(track) {
 }
 
 // ---- History tab: the account's channel history from AccuRadio (read-only) ----
-let historyLoadId = 0;
-
 function showHistory(part) {
   $('history-loading').hidden = part !== 'loading';
   $('history-logged-out').hidden = part !== 'loggedOut';
@@ -152,24 +165,6 @@ function renderChannelHistory(channels) {
   showHistory('list');
   renderChannelCards($('history-list'), channels);
   renderPlayer();
-}
-
-async function loadSiteHistory() {
-  const mine = ++historyLoadId;
-  showHistory('loading');
-  try {
-    if (!navigator.onLine) throw new TypeError('offline');
-    const { loggedIn } = await client.getUserStatus();
-    if (mine !== historyLoadId) return;
-    if (!loggedIn) return showHistory('loggedOut');
-    const channels = await client.getChannelHistory();
-    if (mine !== historyLoadId) return;
-    renderChannelHistory(channels);
-  } catch (err) {
-    if (mine !== historyLoadId) return;
-    $('history-error').textContent = err instanceof AccuRadio.ApiError ? UNAVAILABLE_MESSAGE : OFFLINE_MESSAGE;
-    showHistory('error');
-  }
 }
 
 // Channel cards, shared by Favorites and History: click starts the channel.
@@ -243,6 +238,7 @@ function renderPlayed() {
 }
 
 function selectTab(name, { focus = false, save = true } = {}) {
+  const switched = name !== currentTab();
   for (const tab of TABS) {
     const selected = tab === name;
     const button = $(`tab-${tab}`);
@@ -252,7 +248,8 @@ function selectTab(name, { focus = false, save = true } = {}) {
     if (selected && focus) button.focus();
   }
   if (name === 'played') renderPlayed();
-  if (name === 'history') loadSiteHistory();
+  if (switched && name === 'history' && !$('browse-panel').hidden) loadHistory();
+  renderCacheNote();
   if (save) chrome.storage.local.set({ activeTab: name }).catch(() => {});
 }
 
@@ -297,34 +294,130 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 setInterval(() => { if (currentTab() === 'played') renderPlayed(); }, 30000);
 
-async function loadAccount() {
-  const mine = ++loadId;
-  apiError = null;
-  $('state-logged-out').hidden = true;
-  $('favorites-section').hidden = true;
-  setStatus(null);
-  if (!navigator.onLine) {
-    apiError = OFFLINE_MESSAGE;
-    renderError();
-    return;
+function renderCacheNote() {
+  $('cache-note').hidden = !lists[currentTab()]?.saved;
+}
+
+function listError(err) {
+  return err instanceof AccuRadio.ApiError ? UNAVAILABLE_MESSAGE : OFFLINE_MESSAGE;
+}
+
+function renderList(name, channels) {
+  const list = lists[name];
+  const signature = JSON.stringify(channels);
+  if (signature === list.signature) return;
+  list.signature = signature;
+  if (name === 'history') renderChannelHistory(channels);
+  else renderFavorites(channels);
+}
+
+async function refreshList(name, account) {
+  const list = lists[name];
+  const current = () => accountCheck === account.check;
+  const { accountId, error } = account;
+  const saved = await ChannelCache.read(storage, name, accountId).catch(() => null);
+  if (!current()) return;
+  list.saved = false;
+  if (name === 'favorites') apiError = null;
+  if (saved) renderList(name, saved.channels);
+  else {
+    list.signature = undefined;
+    if (name === 'history') showHistory('loading');
+    else $('favorites-section').hidden = true;
   }
+  renderCacheNote();
+  renderError();
+  if (!error && ChannelCache.isFresh(saved, Date.now())) return;
+
   try {
-    const { loggedIn } = await client.getUserStatus();
-    if (mine !== loadId) return;
-    setStatus(loggedIn);
-    if (!loggedIn) {
-      $('state-logged-out').hidden = false;
-    } else {
-      const channels = await client.getFavorites();
-      if (mine !== loadId) return;
-      renderFavorites(channels);
+    if (error) throw error;
+    const channels = await (name === 'history' ? client.getChannelHistory() : client.getFavorites());
+    if (!current()) return;
+    renderList(name, channels);
+    if (accountId) {
+      const entry = ChannelCache.makeEntry(channels, accountId, Date.now());
+      await ChannelCache.write(storage, name, entry).catch(() => {});
     }
   } catch (err) {
-    if (mine !== loadId) return;
-    apiError = err instanceof AccuRadio.ApiError ? UNAVAILABLE_MESSAGE : OFFLINE_MESSAGE;
+    if (!current()) return;
+    if (saved && !ChannelCache.isExpired(saved, Date.now())) {
+      list.saved = true;
+    } else {
+      list.signature = undefined;
+      if (name === 'history') {
+        $('history-error').textContent = listError(err);
+        showHistory('error');
+      } else {
+        $('favorites-section').hidden = true;
+        apiError = listError(err);
+      }
+    }
+    renderCacheNote();
+    renderError();
   }
-  renderError();
 }
+
+async function checkAccount() {
+  try {
+    if (!navigator.onLine) throw new TypeError('offline');
+    const account = await client.getUserStatus();
+    await ChannelCache.reconcile(storage, account.accountId).catch(() => {});
+    await ChannelCache.rememberAccount(storage, account.accountId).catch(() => {});
+    return account;
+  } catch (error) {
+    // The saved lists of the last verified account may be READ (never written) while the status is unknown.
+    const accountId = verifiedAccount?.accountId ?? await ChannelCache.lastAccount(storage).catch(() => null);
+    return { ...verifiedAccount, accountId, error };
+  }
+}
+
+async function loadAccount() {
+  const check = accountCheck = checkAccount();
+  const account = await check;
+  if (check !== accountCheck) return;
+  if (!account.error) {
+    if (!verifiedAccount || !account.accountId || account.accountId !== verifiedAccount.accountId) {
+      for (const list of Object.values(lists)) {
+        list.signature = undefined;
+        list.saved = false;
+      }
+      $('favorites').replaceChildren();
+      $('favorites-section').hidden = true;
+      showHistory(account.loggedIn ? 'loading' : 'loggedOut');
+    }
+    verifiedAccount = account;
+    setStatus(account.loggedIn);
+    $('state-logged-out').hidden = account.loggedIn;
+    apiError = null;
+    renderCacheNote();
+    renderError();
+  }
+  if (account.loggedIn || account.error) refreshList('favorites', { ...account, check });
+  if (currentTab() === 'history' && !$('browse-panel').hidden) loadHistory();
+}
+
+async function loadHistory() {
+  const check = accountCheck;
+  const account = await check;
+  if (check !== accountCheck || currentTab() !== 'history' || $('browse-panel').hidden) return;
+  if (!account.loggedIn && !account.error) return showHistory('loggedOut');
+  const list = lists.history;
+  if (list.pending === check) return;
+  list.pending = check;
+  try {
+    await refreshList('history', { ...account, check });
+  } finally {
+    if (list.pending === check) list.pending = null;
+  }
+}
+
+$('btn-browse').addEventListener('click', () => {
+  const panel = $('browse-panel');
+  const open = panel.hidden;
+  panel.hidden = !open;
+  $('btn-browse').setAttribute('aria-expanded', String(open));
+  if (open && currentTab() === 'history') loadHistory();
+});
 
 let opening = false;
 
@@ -351,6 +444,7 @@ async function focusOrCreateLoginTab() {
 $('open-login').addEventListener('click', openLogin);
 $('btn-playpause').addEventListener('click', () =>
   command({ type: playerState.status === 'paused' ? 'resume' : 'pause' }));
+$('btn-stop').addEventListener('click', () => command({ type: 'stop' }));
 $('btn-next').addEventListener('click', () => command({ type: 'next' }));
 $('btn-mute').addEventListener('click', () => command({ type: 'mute', muted: !playerState.muted }));
 
@@ -370,11 +464,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg && msg.type === 'state') setPlayerState(msg.state);
 });
 window.addEventListener('online', loadAccount);
-window.addEventListener('offline', () => {
-  ++loadId;
-  apiError = OFFLINE_MESSAGE;
-  renderError();
-});
+window.addEventListener('offline', loadAccount);
 
 loadLocalState();
 command({ type: 'getState' });

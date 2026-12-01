@@ -40,7 +40,7 @@
   function validateMessage(msg) {
     if (!msg || typeof msg !== 'object') return false;
     switch (msg.type) {
-      case 'getState': case 'pause': case 'resume': case 'next': case 'clearPlayed': return true;
+      case 'getState': case 'pause': case 'resume': case 'stop': case 'next': case 'clearPlayed': return true;
       case 'play': return validChannel(msg.channel);
       case 'playTrack': return validTrack(msg.track);
       case 'volume': return num(msg.value);
