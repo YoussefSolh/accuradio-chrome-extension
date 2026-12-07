@@ -201,7 +201,8 @@ function stop() {
   setState({ status: 'idle', channel: null, track: null, error: null });
 }
 
-const mediaActions = { play: resume, pause, stop, nexttrack: skip };
+// An OS "stop" (e.g. Bluetooth earbuds removed) only pauses, so the channel and song stay in the player.
+const mediaActions = { play: resume, pause, stop: pause, nexttrack: skip };
 if (mediaSession) {
   for (const [action, handler] of Object.entries(mediaActions)) {
     mediaSession.setActionHandler(action, handler);

@@ -40,7 +40,7 @@ test('idle player precedes the keyboard-operable browse area, collapsed on each 
   await expect(reopened.locator('#btn-browse')).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('offscreen external play and pause synchronize the popup and Media Session, and Media Session Stop clears playback', async ({ api, context, extensionId }) => {
+test('offscreen external play and pause synchronize the popup and Media Session, and Media Session Stop pauses and keeps the track', async ({ api, context, extensionId }) => {
   api.playlist = [rawSong('a'), rawSong('b')];
   const page = await openPopup(context, extensionId);
   await send(page, { type: 'play', channel: { id: 'chan-1', andoid: 701, title: 'Stub channel' } });
@@ -56,6 +56,11 @@ test('offscreen external play and pause synchronize the popup and Media Session,
   await expect(page.locator('#btn-playpause')).toHaveAccessibleName('Pause');
   await send(page, { type: 'volume', value: 0.35 });
   await evaluateOffscreen(page, 'mediaActions.stop()');
+  await expect(page.locator('#btn-playpause')).toHaveAccessibleName('Play');
+  await expect(page.locator('#np-title')).toHaveText('Song a');
+  expect(await send(page, { type: 'getState' })).toMatchObject({ status: 'paused', channel: { id: 'chan-1' }, track: { title: 'Song a' }, volume: 0.35 });
+  expect(await evaluateOffscreen(page, '[audio.paused, navigator.mediaSession.playbackState]')).toEqual([true, 'paused']);
+  await page.locator('#btn-stop').click();
   await expect(page.locator('#np-title')).toHaveText('Nothing playing');
   expect(await send(page, { type: 'getState' })).toMatchObject({ status: 'idle', channel: null, track: null, volume: 0.35 });
   expect(await evaluateOffscreen(page, '[audio.paused, audio.getAttribute("src"), queue.length, navigator.mediaSession.metadata, navigator.mediaSession.playbackState]'))
