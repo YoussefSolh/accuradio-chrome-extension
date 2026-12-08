@@ -146,11 +146,6 @@ function playChannel(channel) {
   command({ type: 'play', channel });
 }
 
-function playTrackDirectly(track) {
-  setPlayerState({ status: 'loading', channel: null, track, error: null, volume: playerState.volume, muted: playerState.muted, rev: playerState.rev });
-  command({ type: 'playTrack', track });
-}
-
 // ---- History tab: the account's channel history from AccuRadio (read-only) ----
 function showHistory(part) {
   $('history-loading').hidden = part !== 'loading';
@@ -201,16 +196,19 @@ function relativeTime(ts, now = Date.now()) {
   return `${Math.floor(hours / 24)} d ago`;
 }
 
+function formatPlayedAt(playedAt) {
+  return new Date(playedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+}
+
 function renderPlayed() {
   const list = $('played');
   list.replaceChildren();
   const now = Date.now();
   for (const entry of played) {
-    const row = document.createElement('button');
-    row.type = 'button';
+    const row = document.createElement('li');
     row.className = 'played-item';
-    row.dataset.channelId = entry.channelId;
-    const text = document.createElement('span');
+    row.title = formatPlayedAt(entry.playedAt);
+    const text = document.createElement('div');
     text.className = 'played-text';
     for (const [cls, value] of [
       ['h-title', entry.title],
@@ -223,14 +221,6 @@ function renderPlayed() {
       text.append(line);
     }
     row.append(makeTile(entry.title, entry.artUrl || entry.channelArt), text);
-    row.addEventListener('click', () => {
-      if (entry.audioUrl) {
-        // played without a channel (replayed from the site history): replay just that track
-        playTrackDirectly({ title: entry.title, artist: entry.artist, album: '', year: null, duration: 0, audioUrl: entry.audioUrl, secondaryUrl: null, artUrl: entry.artUrl });
-      } else {
-        playChannel({ id: entry.channelId, andoid: entry.andoid, title: entry.channelTitle, art: entry.channelArt });
-      }
-    });
     list.append(row);
   }
   $('played-empty').hidden = played.length > 0;

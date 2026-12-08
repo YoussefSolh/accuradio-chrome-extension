@@ -340,7 +340,8 @@ test('played songs: rows show title, artist, channel and relative time, newest f
   api.loggedIn = false;
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('#state-logged-out')).toBeVisible();
-  await seedPlayed(popup, [entry(1, 5), entry(2, 120)]);
+  const entries = [entry(1, 5), entry(2, 120)];
+  await seedPlayed(popup, entries);
   await popup.locator('#tab-played').click();
   const rows = popup.locator('#played .played-item');
   await expect(rows).toHaveCount(2);
@@ -350,21 +351,46 @@ test('played songs: rows show title, artist, channel and relative time, newest f
   await expect(rows.nth(0)).toContainText('5 min ago');
   await expect(rows.nth(1)).toContainText('Old song 2');
   await expect(rows.nth(1)).toContainText('2 h ago');
+  const titles = await popup.evaluate((timestamps) => timestamps.map((ts) =>
+    new Date(ts).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })),
+  entries.map((entry) => entry.playedAt));
+  await expect(rows.nth(0)).toHaveAttribute('title', titles[0]);
+  await expect(rows.nth(1)).toHaveAttribute('title', titles[1]);
   await expect(popup.locator('#played-empty')).toBeHidden();
   await expect(popup.locator('#clear-played')).toBeVisible();
 });
 
-test('played songs: clicking a row replays that channel', async ({ api, context, extensionId }) => {
+test('played songs: channel rows are passive list items and do not start playback', async ({ api, context, extensionId }) => {
   loggedIn(api);
   api.playlist = [rawSong('a')];
   const popup = await openPopup(context, extensionId);
   await seedPlayed(popup, [entry(1, 1), entry(2, 9)]);
   await popup.locator('#tab-played').click();
-  await popup.locator('#played .played-item', { hasText: 'Old song 2' }).click();
-  await expect(popup.locator('#np-channel')).toHaveText('Bluegrass');
-  await expect(popup.locator('#np-title')).toHaveText('Song a');
-  expect(api.playlistRequests[0]).toContain('chan-2');
-  expect(api.playlistRequests[0]).toContain('ando=702');
+  const list = popup.locator('#played');
+  const row = list.locator('.played-item', { hasText: 'Old song 2' });
+  const before = await send(popup, { type: 'getState' });
+  await row.click();
+  expect(await send(popup, { type: 'getState' })).toEqual(before);
+  await expect(popup.locator('#np-title')).toHaveText('Nothing playing');
+  expect(api.playlistRequests).toEqual([]);
+  await expect(list).toHaveRole('list');
+  await expect(row).toHaveRole('listitem');
+  await expect(list.getByRole('button').or(list.getByRole('link'))).toHaveCount(0);
+  expect(await row.evaluate((element) => element.tabIndex)).toBe(-1);
+  await expect(row).toHaveCSS('cursor', 'auto');
+});
+
+test('played songs: Clear is the first control above the list and stays visible while scrolling', async ({ context, extensionId }) => {
+  const popup = await openPopup(context, extensionId);
+  await seedPlayed(popup, Array.from({ length: 50 }, (_, i) => entry(i, i)));
+  await popup.locator('#tab-played').click();
+  const panel = popup.locator('#played-panel');
+  const clear = panel.locator('#clear-played');
+  const list = panel.locator('#played');
+  await expect(panel.getByRole('button').first()).toHaveAttribute('id', 'clear-played');
+  expect((await clear.boundingBox()).y).toBeLessThan((await list.boundingBox()).y);
+  await panel.locator('.played-item').last().scrollIntoViewIfNeeded();
+  await expect(clear).toBeInViewport();
 });
 
 test('played songs: a newly played track appears live, and Clear played songs empties the list', async ({ api, context, extensionId }) => {
@@ -383,6 +409,7 @@ test('played songs: a newly played track appears live, and Clear played songs em
   await popup.locator('#clear-played').click();
   await expect(popup.locator('#played .played-item')).toHaveCount(0);
   await expect(popup.locator('#played-empty')).toHaveText('Nothing played yet');
+  await expect(popup.locator('#clear-played')).toBeHidden();
   expect(await popup.evaluate(async () => (await chrome.storage.local.get('playedSongs')).playedSongs)).toEqual([]);
 });
 

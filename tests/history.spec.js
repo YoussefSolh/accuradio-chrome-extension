@@ -159,7 +159,7 @@ test('activeTab persistence covers the History tab', async ({ api, context, exte
   await expect(second.locator('#history-panel')).toBeVisible();
 });
 
-// ---- playTrack: direct single-track replay (used by Played songs rows) ----
+// ---- playTrack: direct single-track playback ----
 test('a direct track plays with no channel, shows "From your history", and goes idle when it ends without a playlist fetch', async ({ api, context, extensionId }) => {
   loggedIn(api);
   api.audioSeconds = 1;
@@ -175,8 +175,9 @@ test('a direct track plays with no channel, shows "From your history", and goes 
   expect(api.playlistRequests).toEqual([]);
 });
 
-test('a direct track is recorded in Played songs and replays from there', async ({ api, context, extensionId }) => {
+test('a direct track is recorded in Played songs and clicking its row leaves playback paused', async ({ api, context, extensionId }) => {
   loggedIn(api);
+  api.audioSeconds = 30;
   const popup = await openPopup(context, extensionId);
   await send(popup, { type: 'playTrack', track: TRACK });
   await expect(popup.locator('#np-title')).toHaveText('Direct song');
@@ -184,7 +185,20 @@ test('a direct track is recorded in Played songs and replays from there', async 
   expect((await played(popup))[0]).toMatchObject({ title: 'Direct song', artist: 'Direct artist', channelTitle: 'From your history', audioUrl: TRACK.audioUrl });
   await popup.locator('#btn-playpause').click();
   await popup.locator('#tab-played').click();
+  await expect(popup.locator('#btn-playpause')).toHaveAttribute('aria-label', 'Play');
+  const before = await send(popup, { type: 'getState' });
+  expect(before.status).toBe('paused');
+  await popup.evaluate(() => {
+    window.sentMessageTypes = [];
+    const sendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);
+    chrome.runtime.sendMessage = (message, ...args) => {
+      window.sentMessageTypes.push(message.type);
+      return sendMessage(message, ...args);
+    };
+  });
   await popup.locator('#played .played-item', { hasText: 'Direct song' }).click();
+  expect(await popup.evaluate(() => window.sentMessageTypes)).not.toContain('playTrack');
+  expect(await send(popup, { type: 'getState' })).toEqual(before);
   await expect(popup.locator('#np-title')).toHaveText('Direct song');
   await expect(popup.locator('#np-channel')).toHaveText('From your history');
   expect(api.playlistRequests).toEqual([]);

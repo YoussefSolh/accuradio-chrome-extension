@@ -85,9 +85,11 @@
       </div>
 
       <div id="played-panel" role="tabpanel" aria-labelledby="tab-played" hidden>
+        <div class="played-actions">
+          <button id="clear-played" class="ghost" type="button" hidden>Clear played songs</button>
+        </div>
         <p id="played-empty" class="empty">Nothing played yet</p>
-        <div id="played"></div>
-        <button id="clear-played" class="ghost" type="button" hidden>Clear played songs</button>
+        <ul id="played" role="list"></ul>
       </div>
     </main>
   </div>
