@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=380">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AccuRadio Login</title>
   <link rel="stylesheet" href="popup.css">
 </head>
@@ -33,7 +33,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5.8v12.4a.8.8 0 0 0 1.2.7l8-6.2a.8.8 0 0 0 0-1.4l-8-6.2A.8.8 0 0 0 6 5.8ZM17 5h2.5v14H17z"/></svg>
       </button>
       <button id="btn-stop" class="round" type="button" aria-label="Stop" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/></svg>
       </button>
       <button id="btn-mute" class="round" type="button" aria-label="Mute" data-muted="false">
         <svg class="i-vol" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5l4.5 3.7V5.8L7.5 9.5H4Zm12.2-1.6a5.5 5.5 0 0 1 0 8.2m2.2-10.4a8.6 8.6 0 0 1 0 12.6"/></svg>
@@ -51,10 +51,12 @@
   </button>
 
   <div id="browse-panel" hidden>
-    <div class="tabs" role="tablist" aria-label="Library">
-      <button id="tab-favorites" class="tab" type="button" role="tab" aria-selected="true" aria-controls="favorites-panel">Favorites</button>
-      <button id="tab-history" class="tab" type="button" role="tab" aria-selected="false" aria-controls="history-panel" tabindex="-1">History</button>
-      <button id="tab-played" class="tab" type="button" role="tab" aria-selected="false" aria-controls="played-panel" tabindex="-1">Played songs</button>
+    <div class="tabs-gutter">
+      <div class="tabs" role="tablist" aria-label="Library">
+        <button id="tab-favorites" class="tab" type="button" role="tab" aria-selected="true" aria-controls="favorites-panel">Favorites</button>
+        <button id="tab-history" class="tab" type="button" role="tab" aria-selected="false" aria-controls="history-panel" tabindex="-1">History</button>
+        <button id="tab-played" class="tab" type="button" role="tab" aria-selected="false" aria-controls="played-panel" tabindex="-1">Played songs</button>
+      </div>
     </div>
 
     <p id="cache-note" role="status" hidden>Showing saved list</p>
