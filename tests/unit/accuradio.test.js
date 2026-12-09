@@ -52,6 +52,21 @@ test('getUserStatus: logged-in response is loggedIn true', async () => {
   assert.deepEqual(await createClient(f).getUserStatus(), { loggedIn: true, accountId: 'stub-a' });
 });
 
+for (const phase of ['headers', 'body']) {
+  test(`request aborts with a network error while waiting for ${phase}`, { timeout: 1000 }, async () => {
+    const fetchFn = async (url, { signal }) => {
+      const waitForAbort = () => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      return phase === 'headers' ? waitForAbort() : { ok: true, text: waitForAbort };
+    };
+    await assert.rejects(createClient(fetchFn, { timeoutMs: 10 }).getUserStatus(), {
+      name: 'TypeError',
+      message: /timed out/,
+    });
+  });
+}
+
 test('getUserStatus: accountId accepts non-empty strings and numbers only', async () => {
   const status = async (unique_id) => (await createClient(fakeFetch({
     '/listener/user-status/': { body: { logged_in: true, unique_id } } })).getUserStatus()).accountId;

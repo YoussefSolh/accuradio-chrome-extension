@@ -35,7 +35,7 @@
     if (entry) await storage.set({ [key]: { ...entry, stale: true } });
   }
 
-  // The last account whose status check succeeded; only used to READ the cache when the next check fails.
+  // The last account whose status check succeeded; used to read the cache before verification or on failure.
   const lastAccount = async (storage) => (await storage.get(ACCOUNT_KEY))[ACCOUNT_KEY] || null;
   const rememberAccount = (storage, accountId) =>
     accountId ? storage.set({ [ACCOUNT_KEY]: accountId }) : storage.remove(ACCOUNT_KEY);

@@ -11,6 +11,7 @@ let apiError = null;
 let commandError = null;
 let accountCheck;
 let verifiedAccount;
+let provisionalAccountId;
 const storage = chrome.storage.local;
 const lists = { favorites: {}, history: {} };
 let sliding = false;
@@ -308,7 +309,10 @@ async function refreshList(name, account) {
   const saved = await ChannelCache.read(storage, name, accountId).catch(() => null);
   if (!current()) return;
   list.saved = false;
-  if (name === 'favorites') apiError = null;
+  if (name === 'favorites') {
+    apiError = null;
+    $('favorites-loading').hidden = Boolean(saved || error);
+  }
   if (saved) renderList(name, saved.channels);
   else {
     list.signature = undefined;
@@ -323,6 +327,7 @@ async function refreshList(name, account) {
     if (error) throw error;
     const channels = await (name === 'history' ? client.getChannelHistory() : client.getFavorites());
     if (!current()) return;
+    if (name === 'favorites') $('favorites-loading').hidden = true;
     renderList(name, channels);
     if (accountId) {
       const entry = ChannelCache.makeEntry(channels, accountId, Date.now());
@@ -338,6 +343,7 @@ async function refreshList(name, account) {
         $('history-error').textContent = listError(err);
         showHistory('error');
       } else {
+        $('favorites-loading').hidden = true;
         $('favorites-section').hidden = true;
         apiError = listError(err);
       }
@@ -362,11 +368,26 @@ async function checkAccount() {
 }
 
 async function loadAccount() {
-  const check = accountCheck = checkAccount();
+  const opening = !accountCheck;
+  const check = accountCheck = (async () => {
+    if (opening) {
+      const accountId = await ChannelCache.lastAccount(storage).catch(() => null);
+      const savedLists = await Promise.all(
+        Object.keys(lists).map(async (name) => [name, await ChannelCache.read(storage, name, accountId).catch(() => null)])
+      );
+      if (check !== accountCheck) return;
+      provisionalAccountId = accountId;
+      for (const [name, saved] of savedLists) {
+        if (saved) renderList(name, saved.channels);
+      }
+      if (lists.favorites.signature === undefined) $('favorites-loading').hidden = false;
+    }
+    return checkAccount();
+  })();
   const account = await check;
   if (check !== accountCheck) return;
   if (!account.error) {
-    if (!verifiedAccount || !account.accountId || account.accountId !== verifiedAccount.accountId) {
+    if (!account.accountId || account.accountId !== (verifiedAccount?.accountId ?? provisionalAccountId)) {
       for (const list of Object.values(lists)) {
         list.signature = undefined;
         list.saved = false;
@@ -375,9 +396,11 @@ async function loadAccount() {
       $('favorites-section').hidden = true;
       showHistory(account.loggedIn ? 'loading' : 'loggedOut');
     }
+    provisionalAccountId = null;
     verifiedAccount = account;
     setStatus(account.loggedIn);
     $('state-logged-out').hidden = account.loggedIn;
+    if (!account.loggedIn) $('favorites-loading').hidden = true;
     apiError = null;
     renderCacheNote();
     renderError();

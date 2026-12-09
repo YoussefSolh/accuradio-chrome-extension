@@ -119,8 +119,11 @@ for (const name of ['favorites', 'history']) {
     await expect(page.getByRole('button', { name: 'Saved channel' })).toBeVisible();
     await expect.poll(() => cached(page)).toMatchObject({ accountId: 'stub-a' });
     await page.close();
+    if (!history) api.userStatusDelay = 4000;
     page = await open();
-    await expect(page.getByRole('button', { name: 'Saved channel' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Saved channel' })).toBeVisible({ timeout: 1500 });
+    await expect(page.locator('#status')).toHaveText('Signed in');
+    api.userStatusDelay = 0;
     await page.waitForTimeout(500);
     expect(requests()).toBe(1);
     await stale(page);
@@ -144,21 +147,68 @@ for (const name of ['favorites', 'history']) {
   });
 }
 
+for (const delay of ['userStatusDelay', 'favoritesDelay']) {
+  test(`saved favorites stay visible when ${delay === 'userStatusDelay' ? 'user status' : 'favorites'} times out`, async ({ api, context, extensionId }) => {
+    api.loggedIn = true;
+    api.favorites = [rawChannel('Saved channel', 1)];
+    const stored = (page) => page.evaluate(async () => (await chrome.storage.local.get('cache:favorites'))['cache:favorites']);
+    let page = await openPopup(context, extensionId);
+    await expect.poll(() => stored(page)).toMatchObject({ accountId: 'stub-a' });
+    await page.evaluate(async () => {
+      const { 'cache:favorites': entry } = await chrome.storage.local.get('cache:favorites');
+      await chrome.storage.local.set({ 'cache:favorites': { ...entry, fetchedAt: Date.now() - 180000 } });
+    });
+    const saved = await stored(page);
+    await page.close();
+
+    api[delay] = 30000;
+    api.favorites = [rawChannel('Delayed channel', 2)];
+    page = await openPopup(context, extensionId);
+    await openBrowse(page);
+    const channel = page.getByRole('button', { name: 'Saved channel' });
+    const note = page.locator('#cache-note');
+    await expect(channel).toBeVisible({ timeout: 1500 });
+    await expect(note).toBeHidden();
+    await expect(note).toHaveText('Showing saved list');
+    await expect(note).toBeVisible({ timeout: 12000 });
+    await expect(channel).toBeVisible();
+    await expect(page.locator('#error-message')).toBeHidden();
+    expect(await stored(page)).toEqual(saved);
+  });
+}
+
+test('favorites shows a loading status until the first list arrives', async ({ api, context, extensionId }) => {
+  api.loggedIn = true;
+  api.favoritesDelay = 2500;
+  api.favorites = [rawChannel('First channel', 1)];
+  const page = await openPopup(context, extensionId);
+  await openBrowse(page);
+  await expect.poll(() => api.wwwRequests.some(({ url }) => url === '/c/m/json/favorites/')).toBe(true);
+  const loading = page.getByRole('status').filter({ hasText: 'Loading…' });
+  await expect(loading).toBeVisible();
+  await expect(page.getByRole('button', { name: 'First channel' })).toBeVisible();
+  await expect(loading).toBeHidden();
+});
+
 for (const logout of [true, false]) {
   test(`account ${logout ? 'logout' : 'change'} removes the old account lists`, async ({ api, context, extensionId }) => {
-    api.loggedIn = !logout;
-    api.accountId = 'stub-b';
-    const page = await context.newPage();
-    await page.goto(`chrome-extension://${extensionId}/popup.html`);
+    api.loggedIn = true;
+    const page = await openPopup(context, extensionId);
+    await expect.poll(() => page.evaluate(() => chrome.storage.local.get('cache:favorites')))
+      .toMatchObject({ 'cache:favorites': { accountId: 'stub-a' } });
     const keys = ['cache:favorites', 'cache:history'];
     await page.evaluate(async (keys) => {
       const entry = { fetchedAt: Date.now(), accountId: 'stub-a', channels: [{ id: 'private', title: 'Old list' }] };
       await chrome.storage.local.set(Object.fromEntries(keys.map((key) => [key, entry])));
     }, keys);
     await page.close();
-    api.favoritesDelay = 1200;
+    api.loggedIn = !logout;
+    api.accountId = 'stub-b';
+    api.userStatusDelay = 4000;
+    api.favoritesDelay = 4000;
     const reopened = await openPopup(context, extensionId);
     await openBrowse(reopened);
+    await expect(reopened.getByRole('button', { name: 'Old list' })).toBeVisible({ timeout: 1500 });
     await expect(reopened.locator('#status')).toHaveText(logout ? 'Signed out' : 'Signed in');
     await expect.poll(() => reopened.evaluate((keys) => chrome.storage.local.get(keys), keys)).toEqual({});
     await expect(reopened.getByRole('button', { name: 'Old list' })).toHaveCount(0);

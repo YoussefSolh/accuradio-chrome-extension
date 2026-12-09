@@ -54,6 +54,7 @@ async function startStub(initial = {}) {
     loggedIn: false,
     accountId: 'stub-a',
     userStatusStatus: 200,
+    userStatusDelay: 0,
     favoritesDelay: 0,
     favoritesStatus: 200,
     historyDelay: 0,
@@ -75,6 +76,11 @@ async function startStub(initial = {}) {
   const json = (res, body, status = 200) => {
     res.writeHead(status, { 'content-type': 'text/html', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
+  };
+  const delayedReply = (res, delay, reply) => {
+    if (!delay) return reply();
+    const timer = setTimeout(reply, delay);
+    res.once('close', () => clearTimeout(timer));
   };
   const server = https.createServer(
     { key: fs.readFileSync(path.join(__dirname, 'certs', 'stub-key.pem')), cert: fs.readFileSync(path.join(__dirname, 'certs', 'stub-cert.pem')) },
@@ -115,10 +121,12 @@ async function startStub(initial = {}) {
           const reply = () => json(res, Array.isArray(api.channelHistory) ? { user_channels: api.channelHistory } : api.channelHistory);
           return api.historyDelay ? void setTimeout(reply, api.historyDelay) : reply();
         }
-        if (pathname === '/listener/user-status/') return json(res, { logged_in: api.loggedIn, unique_id: api.accountId }, api.userStatusStatus);
+        if (pathname === '/listener/user-status/') {
+          return delayedReply(res, api.userStatusDelay, () => json(res, { logged_in: api.loggedIn, unique_id: api.accountId }, api.userStatusStatus));
+        }
         if (pathname === '/c/m/json/favorites/') {
           const reply = () => json(res, { status: 'ok', channels: api.favorites }, api.favoritesStatus);
-          return api.favoritesDelay ? void setTimeout(reply, api.favoritesDelay) : reply();
+          return delayedReply(res, api.favoritesDelay, reply);
         }
         if (pathname.startsWith('/playlist/json/')) {
           api.playlistRequests.push(req.url);

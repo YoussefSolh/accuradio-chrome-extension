@@ -88,15 +88,24 @@
     };
   }
 
-  function createClient(fetchFn) {
+  function createClient(fetchFn, { timeoutMs = 8000 } = {}) {
     async function getJson(path) {
-      const res = await fetchFn(`${BASE}${path}`, { credentials: 'include' });
-      if (!res.ok) throw new ApiError(`HTTP ${res.status} for ${path}`, 'http');
-      const text = await res.text();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        return JSON.parse(text);
-      } catch {
-        throw new ApiError(`Unexpected response for ${path}`, 'bad_response');
+        const res = await fetchFn(`${BASE}${path}`, { credentials: 'include', signal: controller.signal });
+        if (!res.ok) throw new ApiError(`HTTP ${res.status} for ${path}`, 'http');
+        const text = await res.text();
+        try {
+          return JSON.parse(text);
+        } catch {
+          throw new ApiError(`Unexpected response for ${path}`, 'bad_response');
+        }
+      } catch (error) {
+        if (controller.signal.aborted) throw new TypeError(`Request timed out for ${path}`, { cause: error });
+        throw error;
+      } finally {
+        clearTimeout(timer);
       }
     }
 
