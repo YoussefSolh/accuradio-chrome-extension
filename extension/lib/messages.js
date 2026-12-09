@@ -23,7 +23,7 @@
   const optionalNum = (v) => v === null || v === undefined || num(v);
   const optionalTrusted = (v) => v === null || v === undefined || AccuRadio.isTrustedUrl(v);
 
-  // A track played directly (no channel), e.g. replayed from the site history.
+  // A track played directly or restored from storage.
   function validTrack(t) {
     return !!t && typeof t === 'object' && str(t.title) && str(t.artist) && AccuRadio.isTrustedUrl(t.audioUrl) &&
       (t.album === undefined || str(t.album)) && optionalNum(t.year) && optionalNum(t.duration) &&
@@ -43,6 +43,8 @@
       case 'getState': case 'pause': case 'resume': case 'stop': case 'next': case 'clearPlayed': return true;
       case 'play': return validChannel(msg.channel);
       case 'playTrack': return validTrack(msg.track);
+      case 'restore': return (msg.channel === null || validChannel(msg.channel)) && validTrack(msg.track) &&
+        num(msg.volume) && msg.volume >= 0 && msg.volume <= 1 && typeof msg.muted === 'boolean';
       case 'volume': return num(msg.value);
       case 'mute': return typeof msg.muted === 'boolean';
       case 'record': return validEntry(msg.entry);

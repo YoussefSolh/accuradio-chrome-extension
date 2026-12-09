@@ -1,5 +1,5 @@
-// Stateless router. Player state lives in the offscreen document so it survives service worker
-// restarts; this worker only creates that document and forwards commands to it.
+// The offscreen document owns live playback. The worker saves the last track for recovery
+// after Chrome closes that document or the browser restarts.
 importScripts('lib/accuradio.js', 'lib/messages.js', 'lib/cache.js');
 
 // Matches the AccuRadio site: volume starts at 70% (range 0-100%).
@@ -9,6 +9,7 @@ const COMMANDS = ['getState', 'play', 'pause', 'resume', 'stop', 'next', 'volume
 const PLAYED_LIMIT = 50;
 
 let creating = null;
+let stoppedRev = 0;
 
 async function hasOffscreen() {
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
@@ -22,7 +23,7 @@ async function ensureOffscreen() {
       url: 'offscreen.html',
       reasons: ['AUDIO_PLAYBACK'],
       justification: 'Play AccuRadio audio while the popup is closed',
-    }).finally(() => { creating = null; });
+    }).then(() => { stoppedRev = 0; }).finally(() => { creating = null; });
   }
   await creating;
 }
@@ -46,6 +47,15 @@ async function handle(msg) {
   } else if (msg.type === 'mute') {
     await chrome.storage.local.set({ muted: msg.muted });
   }
+  if (msg.type === 'stop') {
+    // Fence off snapshots emitted before Stop but delivered while the command was in flight.
+    const state = await hasOffscreen()
+      ? await chrome.runtime.sendMessage({ ...msg, target: 'offscreen' })
+      : { ...IDLE_STATE, volume: await storedVolume(), muted: await storedMuted() };
+    stoppedRev = state.rev ?? stoppedRev;
+    await chrome.storage.local.remove('lastPlayback');
+    return state;
+  }
   if (msg.type === 'play' || msg.type === 'playTrack') {
     await ensureOffscreen();
     const state = await chrome.runtime.sendMessage({ ...msg, volume: await storedVolume(), muted: await storedMuted(), target: 'offscreen' });
@@ -53,9 +63,21 @@ async function handle(msg) {
     if (state && state.status !== 'error') await ChannelCache.markStale(chrome.storage.local, 'history').catch(() => {});
     return state;
   }
-  // No player: volume and mute only live in storage and are applied on the next play (no offscreen document is created).
-  if (!(await hasOffscreen())) return { ...IDLE_STATE, volume: await storedVolume(), muted: await storedMuted() };
-  return chrome.runtime.sendMessage({ ...msg, target: 'offscreen' });
+  if (await hasOffscreen()) return chrome.runtime.sendMessage({ ...msg, target: 'offscreen' });
+
+  const { lastPlayback } = await chrome.storage.local.get('lastPlayback');
+  const { channel, track } = lastPlayback ?? IDLE_STATE;
+  const volume = await storedVolume();
+  const muted = await storedMuted();
+  const restore = { type: 'restore', channel, track, volume, muted, target: 'offscreen' };
+  if (!Messages.validateMessage(restore)) return { ...IDLE_STATE, volume, muted };
+  if (msg.type === 'next' && channel) return handle({ type: 'play', channel });
+  if (msg.type === 'resume') {
+    await ensureOffscreen();
+    await chrome.runtime.sendMessage(restore);
+    return chrome.runtime.sendMessage({ type: 'resume', target: 'offscreen' });
+  }
+  return { status: 'paused', channel, track, error: null, volume, muted };
 }
 
 // A failure to create or reach the offscreen document must surface in the popup, not look like idle.
@@ -70,6 +92,15 @@ function unavailableState() {
 // Commands are handled strictly one at a time, in arrival order: otherwise a second play could overtake
 // the first while the offscreen document is being created, and pause/next could be dropped meanwhile.
 let commandQueue = Promise.resolve();
+
+async function savePlayback({ status, channel, track, rev }) {
+  if (!track || rev <= stoppedRev || !['playing', 'paused', 'loading'].includes(status)) return;
+  const { lastPlayback } = await chrome.storage.local.get('lastPlayback');
+  if (lastPlayback && lastPlayback.channel?.id === channel?.id &&
+      lastPlayback.track?.audioUrl === track.audioUrl && lastPlayback.track.title === track.title &&
+      lastPlayback.track.artist === track.artist) return;
+  await chrome.storage.local.set({ lastPlayback: { channel, track } });
+}
 
 function enqueueCommand(msg) {
   const result = commandQueue.then(() => handle(msg)).catch(unavailableState);
@@ -106,6 +137,11 @@ function clearPlayed() {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.target || !Messages.isTrustedSender(sender, chrome.runtime.id)) return;
+  if (msg.type === 'state' && sender.url === chrome.runtime.getURL('offscreen.html') && msg.state) {
+    commandQueue = commandQueue.then(() => savePlayback(msg.state)).catch(() => {});
+    commandQueue.then(() => sendResponse());
+    return true;
+  }
   if (msg.type === 'record' || msg.type === 'clearPlayed') {
     const write = msg.type === 'clearPlayed' ? clearPlayed() : Messages.validateMessage(msg) ? record(msg.entry) : Promise.resolve();
     write.then(() => sendResponse());

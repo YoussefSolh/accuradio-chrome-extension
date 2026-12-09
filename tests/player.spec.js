@@ -1,5 +1,5 @@
 const { test, expect } = require('./fixtures');
-const { rawSong, rawAd, send, stopServiceWorker, SECONDARY_BASE } = require('./helpers');
+const { rawSong, rawAd, send, stopServiceWorker, evaluateOffscreen, SECONDARY_BASE } = require('./helpers');
 
 const CHANNEL = { id: 'chan-1', andoid: 701, title: 'Twang', art: 'https://images.accuradio.com/tiles/default/1.jpg' };
 
@@ -11,6 +11,75 @@ async function hostPage(context, extensionId) {
 const state = (page) => send(page, { type: 'getState' });
 const expectStatus = (page, status) =>
   expect.poll(async () => (await state(page)).status, { timeout: 10000 }).toBe(status);
+const lastPlayback = (page) => page.evaluate(async () => (await chrome.storage.local.get('lastPlayback')).lastPlayback);
+
+async function closeOffscreen(context) {
+  const [worker] = context.serviceWorkers();
+  await worker.evaluate(() => chrome.offscreen.closeDocument());
+}
+
+test('the popup restores paused playback after the offscreen document closes', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  const { track } = await state(page);
+  expect(await lastPlayback(page)).toEqual({ channel: CHANNEL, track });
+  await evaluateOffscreen(page, 'audio.pause()');
+  await expectStatus(page, 'paused');
+  await closeOffscreen(context);
+
+  const popup = await hostPage(context, extensionId);
+  await expect(popup.locator('#now-playing')).toContainText('Twang');
+  await expect(popup.locator('#now-playing')).toContainText('Song a');
+  const play = popup.getByRole('button', { name: 'Play', exact: true });
+  await expect(play).toBeEnabled();
+  expect(await state(popup)).toMatchObject({ status: 'paused', channel: CHANNEL, track, error: null });
+  await play.click();
+  await expectStatus(popup, 'playing');
+  expect((await state(popup)).track).toEqual(track);
+  expect(api.playlistRequests).toHaveLength(1);
+
+  await popup.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expectStatus(popup, 'idle');
+  await closeOffscreen(context);
+  expect(await state(popup)).toMatchObject({ status: 'idle', channel: null, track: null });
+  await expect(popup.locator('#now-playing')).toContainText('Nothing playing');
+  expect(await lastPlayback(popup)).toBeUndefined();
+  expect(api.unexpected).toEqual([]);
+});
+
+test('saved playback survives a worker restart and Next fetches a fresh playlist', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a'), rawSong('queued')];
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+  await send(page, { type: 'pause' });
+  await closeOffscreen(context);
+  await stopServiceWorker(context, page);
+
+  const paused = { status: 'paused', channel: CHANNEL, track: { title: 'Song a' }, error: null };
+  expect(await state(page)).toMatchObject(paused);
+  expect(await send(page, { type: 'pause' })).toMatchObject(paused);
+  expect(await send(page, { type: 'volume', value: 0.4 })).toMatchObject({ ...paused, volume: 0.4, muted: false });
+  expect(await send(page, { type: 'mute', muted: true })).toMatchObject({ ...paused, volume: 0.4, muted: true });
+  const [worker] = context.serviceWorkers();
+  expect(await worker.evaluate(() => chrome.offscreen.hasDocument())).toBe(false);
+
+  api.playlist = [rawSong('fresh')];
+  await send(page, { type: 'next' });
+  await expectStatus(page, 'playing');
+  expect(await state(page)).toMatchObject({
+    channel: CHANNEL, track: { title: 'Song fresh' }, volume: 0.4, muted: true,
+  });
+  expect(api.playlistRequests).toHaveLength(2);
+  await send(page, { type: 'pause' });
+  await closeOffscreen(context);
+  expect(await send(page, { type: 'stop' })).toMatchObject({ status: 'idle', channel: null, track: null });
+  expect(await lastPlayback(page)).toBeUndefined();
+  expect(await worker.evaluate(() => chrome.offscreen.hasDocument())).toBe(false);
+  expect(api.unexpected).toEqual([]);
+});
 
 test('idle before anything plays', async ({ api, context, extensionId }) => {
   const page = await hostPage(context, extensionId);

@@ -68,3 +68,14 @@ test('validateMessage: a played-song entry may carry a trusted audioUrl (track-o
   assert.equal(validateMessage({ type: 'record', entry: { ...entry, audioUrl: 'https://d1qg6pckcqcdk0.cloudfront.net/x.m4a' } }), true);
   assert.equal(validateMessage({ type: 'record', entry: { ...entry, audioUrl: 'https://evil.example/x.m4a' } }), false);
 });
+
+test('validateMessage: restore requires trusted audio, a valid or null channel, and playback settings', () => {
+  const restore = { type: 'restore', channel, track, volume: 0.4, muted: false };
+  assert.equal(validateMessage(restore), true);
+  assert.equal(validateMessage({ ...restore, channel: null }), true);
+  assert.equal(validateMessage({ ...restore, channel: {} }), false);
+  assert.equal(validateMessage({ ...restore, volume: 2 }), false);
+  assert.equal(validateMessage({ ...restore, muted: 'false' }), false);
+  assert.equal(validateMessage({ ...restore, track: { ...track, audioUrl: 'https://evil.example/x.m4a' } }), false);
+  assert.equal(validateMessage({ ...restore, track: { ...track, secondaryUrl: 'https://evil.example/x.m4a' } }), false);
+});

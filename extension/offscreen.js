@@ -1,5 +1,4 @@
-// Offscreen document: owns the <audio> element and the playback state. The service worker is
-// stateless and may be killed at any time; this document is the source of truth.
+// Offscreen document: owns the <audio> element and live playback state.
 // Commands arrive as { target: 'offscreen', type }; every change is broadcast as { type: 'state', state }.
 const client = AccuRadio.createClient((url, init) => fetch(url, init));
 
@@ -201,6 +200,20 @@ function stop() {
   setState({ status: 'idle', channel: null, track: null, error: null });
 }
 
+function restore({ channel, track, volume, muted }) {
+  generation++;
+  holding = true;
+  queue = [];
+  recordedTrack = track;
+  failures = 0;
+  secondaryTried = false;
+  clearAudio();
+  audio.volume = volume;
+  audio.muted = muted;
+  setState({ status: 'paused', channel, track, error: null, volume, muted });
+  audio.src = track.audioUrl;
+}
+
 // An OS "stop" (e.g. Bluetooth earbuds removed) only pauses, so the channel and song stay in the player.
 const mediaActions = { play: resume, pause, stop: pause, nexttrack: skip };
 if (mediaSession) {
@@ -264,6 +277,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
   switch (msg.type) {
+    case 'restore':
+      if (sender.url === chrome.runtime.getURL('background.js')) restore(msg);
+      break;
     case 'play':
       if (typeof msg.muted === 'boolean') audio.muted = msg.muted;
       if (typeof msg.volume === 'number') setVolume(msg.volume, false);
