@@ -104,7 +104,7 @@ for (const name of ['favorites', 'history']) {
       const page = await openPopup(context, extensionId);
       if (history) await expect(page.locator('#browse-panel')).toBeHidden();
       await openBrowse(page);
-      if (history) await page.locator('#tab-history').click();
+      if (!history) await page.locator('#tab-favorites').click();
       return page;
     }
     async function stale(page) {
@@ -119,7 +119,7 @@ for (const name of ['favorites', 'history']) {
     await expect(page.getByRole('button', { name: 'Saved channel' })).toBeVisible();
     await expect.poll(() => cached(page)).toMatchObject({ accountId: 'stub-a' });
     await page.close();
-    if (!history) api.userStatusDelay = 4000;
+    api.userStatusDelay = 4000;
     page = await open();
     await expect(page.getByRole('button', { name: 'Saved channel' })).toBeVisible({ timeout: 1500 });
     await expect(page.locator('#status')).toHaveText('Signed in');
@@ -165,6 +165,7 @@ for (const delay of ['userStatusDelay', 'favoritesDelay']) {
     api.favorites = [rawChannel('Delayed channel', 2)];
     page = await openPopup(context, extensionId);
     await openBrowse(page);
+    await page.locator('#tab-favorites').click();
     const channel = page.getByRole('button', { name: 'Saved channel' });
     const note = page.locator('#cache-note');
     await expect(channel).toBeVisible({ timeout: 1500 });
@@ -183,6 +184,7 @@ test('favorites shows a loading status until the first list arrives', async ({ a
   api.favorites = [rawChannel('First channel', 1)];
   const page = await openPopup(context, extensionId);
   await openBrowse(page);
+  await page.locator('#tab-favorites').click();
   await expect.poll(() => api.wwwRequests.some(({ url }) => url === '/c/m/json/favorites/')).toBe(true);
   const loading = page.getByRole('status').filter({ hasText: 'Loading…' });
   await expect(loading).toBeVisible();
@@ -208,6 +210,7 @@ for (const logout of [true, false]) {
     api.favoritesDelay = 4000;
     const reopened = await openPopup(context, extensionId);
     await openBrowse(reopened);
+    await reopened.locator('#tab-favorites').click();
     await expect(reopened.getByRole('button', { name: 'Old list' })).toBeVisible({ timeout: 1500 });
     await expect(reopened.locator('#status')).toHaveText(logout ? 'Signed out' : 'Signed in');
     await expect.poll(() => reopened.evaluate((keys) => chrome.storage.local.get(keys), keys)).toEqual({});
@@ -248,6 +251,7 @@ test('when the status check fails, the saved favorites of the last verified acco
   const stored = (page) => page.evaluate(() => chrome.storage.local.get(['lastAccountId', 'cache:favorites']));
   let page = await openPopup(context, extensionId);
   await openBrowse(page);
+  await page.locator('#tab-favorites').click();
   await expect(page.getByRole('button', { name: 'Saved channel' })).toBeVisible();
   await expect.poll(async () => (await stored(page))['cache:favorites']).toMatchObject({ accountId: 'stub-a' });
   expect((await stored(page)).lastAccountId).toBe('stub-a');
@@ -255,6 +259,7 @@ test('when the status check fails, the saved favorites of the last verified acco
   api.userStatusStatus = 500;
   page = await openPopup(context, extensionId);
   await openBrowse(page);
+  await page.locator('#tab-favorites').click();
   await expect(page.getByRole('button', { name: 'Saved channel' })).toBeVisible();
   await expect(page.locator('#cache-note')).toBeVisible();
   await page.waitForTimeout(500);

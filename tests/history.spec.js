@@ -22,11 +22,15 @@ const played = (page) => page.evaluate(async () => (await chrome.storage.local.g
 const historyRequests = (api) => api.wwwRequests.filter((r) => r.url.startsWith('/c/m/json/channel/'));
 const TRACK = { title: 'Direct song', artist: 'Direct artist', album: '', year: 1977, duration: 200, audioUrl: 'https://d1qg6pckcqcdk0.cloudfront.net/stub/direct.m4a', secondaryUrl: null, artUrl: null };
 
-test('three tabs in order: Favorites, History, Played songs', async ({ api, context, extensionId }) => {
+test('History is first and selected when no activeTab is stored', async ({ api, context, extensionId }) => {
   loggedIn(api);
   const popup = await openPopup(context, extensionId);
-  await expect(popup.locator('[role=tablist] [role=tab]')).toHaveText(['Favorites', 'History', 'Played songs']);
-  await expect(popup.locator('#tab-history')).toHaveAttribute('aria-selected', 'false');
+  await expect(popup.locator('[role=tablist] [role=tab]')).toHaveText(['History', 'Favorites', 'Played songs']);
+  expect(await popup.evaluate(() => chrome.storage.local.get('activeTab'))).toEqual({});
+  await expect(popup.locator('#tab-history')).toHaveAttribute('aria-selected', 'true');
+  await expect(popup.locator('#tab-favorites')).toHaveAttribute('aria-selected', 'false');
+  await expect(popup.locator('#history-panel')).toBeVisible();
+  await expect(popup.locator('#favorites-panel')).toBeHidden();
 });
 
 test('History renders the account channel history as channel cards, in the order returned', async ({ api, context, extensionId }) => {
@@ -39,6 +43,20 @@ test('History renders the account channel history as channel cards, in the order
   await expect(cards.nth(0).locator('.tile')).toHaveAttribute('data-initial', 'B');
   for (const id of ['history-empty', 'history-error', 'history-logged-out']) await expect(popup.locator(`#${id}`)).toBeHidden();
   expect(api.unexpected).toEqual([]);
+});
+
+test('the default History panel shows Loading while waiting for its first list', async ({ api, context, extensionId }) => {
+  loggedIn(api);
+  api.userStatusDelay = 2000;
+  api.historyDelay = 2000;
+  api.channelHistory = [rawChannel('Bluegrass', 2)];
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#history-loading')).toBeVisible();
+  await expect(popup.locator('#favorites-loading')).toBeHidden();
+  await expect.poll(() => historyRequests(api).length).toBe(1);
+  await expect(popup.locator('#history-loading')).toBeVisible();
+  await expect(popup.locator('#history-list button.channel')).toHaveText('Bluegrass');
+  await expect(popup.locator('#history-loading')).toBeHidden();
 });
 
 test('History shows every returned channel (not capped)', async ({ api, context, extensionId }) => {
@@ -79,6 +97,9 @@ test('History: logged out shows the log-in hint and never requests the history',
   api.loggedIn = false;
   api.channelHistory = [rawChannel('Twang', 1)];
   const popup = await openHistory(context, extensionId);
+  await expect(popup.locator('#state-logged-out')).toBeHidden();
+  await expect(popup.locator('#favorites-loading')).toBeHidden();
+  await expect(popup.locator('#history-logged-out')).toBeVisible();
   await expect(popup.locator('#history-logged-out')).toHaveText('Log in on accuradio.com to see your history');
   await expect(popup.locator('#history-list button.channel')).toHaveCount(0);
   for (const id of ['history-empty', 'history-error']) await expect(popup.locator(`#${id}`)).toBeHidden();
@@ -104,9 +125,12 @@ test('clicking a History channel starts that channel and highlights it like a fa
 test('History is fetched when shown and stale, never polled', async ({ api, context, extensionId }) => {
   loggedIn(api);
   api.channelHistory = [rawChannel('Bluegrass', 2)];
-  const first = await openPopup(context, extensionId);
+  const first = await context.newPage();
+  await first.goto(`chrome-extension://${extensionId}/popup.html`);
+  await expect(first.locator('#status')).toHaveText('Signed in');
+  await expect(first.locator('#browse-panel')).toBeHidden();
   expect(historyRequests(api)).toEqual([]);
-  await first.locator('#tab-history').click();
+  await openBrowse(first);
   await expect(first.locator('#history-list button.channel')).toHaveCount(1);
   expect(historyRequests(api).map((r) => r.url)).toEqual([HISTORY_PATH]);
   await expect.poll(() => first.evaluate(async () => (await chrome.storage.local.get('cache:history'))['cache:history'])).toBeDefined();
@@ -152,7 +176,9 @@ test('History channel names are rendered as text, never as HTML', async ({ api, 
 test('activeTab persistence covers the History tab', async ({ api, context, extensionId }) => {
   loggedIn(api);
   const first = await openPopup(context, extensionId);
+  await first.locator('#tab-favorites').click();
   await first.locator('#tab-history').click();
+  await expect.poll(() => first.evaluate(() => chrome.storage.local.get('activeTab'))).toEqual({ activeTab: 'history' });
   await first.close();
   const second = await openPopup(context, extensionId);
   await expect(second.locator('#tab-history')).toHaveAttribute('aria-selected', 'true');

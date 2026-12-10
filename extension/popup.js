@@ -1,13 +1,13 @@
 const LOGIN_URL = 'https://www.accuradio.com/log-in';
 const OFFLINE_MESSAGE = 'You appear to be offline. Connect to the internet and try again.';
 const UNAVAILABLE_MESSAGE = 'AccuRadio did not respond as expected. Try again later.';
-const TABS = ['favorites', 'history', 'played'];
+const TABS = ['history', 'favorites', 'played'];
 
 const client = AccuRadio.createClient((url, init) => fetch(url, init));
 const $ = (id) => document.getElementById(id);
 
 let playerState = { status: 'idle', channel: null, track: null, error: null, volume: 0.7, muted: false };
-let apiError = null;
+let favoritesError = null;
 let commandError = null;
 let accountCheck;
 let verifiedAccount;
@@ -18,7 +18,9 @@ let sliding = false;
 let played = [];
 
 function renderError() {
-  const message = (playerState.status === 'error' && playerState.error && playerState.error.message) || commandError || apiError;
+  const showFavoritesError = currentTab() === 'favorites' && !$('browse-panel').hidden;
+  const message = (playerState.status === 'error' && playerState.error && playerState.error.message)
+    || commandError || (showFavoritesError && favoritesError);
   $('error-message').textContent = message || '';
   $('error-message').hidden = !message;
 }
@@ -241,11 +243,12 @@ function selectTab(name, { focus = false, save = true } = {}) {
   if (name === 'played') renderPlayed();
   if (switched && name === 'history' && !$('browse-panel').hidden) loadHistory();
   renderCacheNote();
+  renderError();
   if (save) chrome.storage.local.set({ activeTab: name }).catch(() => {});
 }
 
 function currentTab() {
-  return TABS.find((tab) => $(`tab-${tab}`).getAttribute('aria-selected') === 'true') || 'favorites';
+  return TABS.find((tab) => $(`tab-${tab}`).getAttribute('aria-selected') === 'true') || TABS[0];
 }
 
 $('tab-favorites').addEventListener('click', () => selectTab('favorites'));
@@ -275,7 +278,7 @@ async function loadLocalState() {
     // storage unavailable: fall back to defaults
   }
   played = Array.isArray(stored.playedSongs) ? stored.playedSongs : [];
-  selectTab(TABS.includes(stored.activeTab) ? stored.activeTab : 'favorites', { save: false });
+  selectTab(TABS.includes(stored.activeTab) ? stored.activeTab : TABS[0], { save: false });
 }
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -310,7 +313,7 @@ async function refreshList(name, account) {
   if (!current()) return;
   list.saved = false;
   if (name === 'favorites') {
-    apiError = null;
+    favoritesError = null;
     $('favorites-loading').hidden = Boolean(saved || error);
   }
   if (saved) renderList(name, saved.channels);
@@ -345,7 +348,7 @@ async function refreshList(name, account) {
       } else {
         $('favorites-loading').hidden = true;
         $('favorites-section').hidden = true;
-        apiError = listError(err);
+        favoritesError = listError(err);
       }
     }
     renderCacheNote();
@@ -381,6 +384,7 @@ async function loadAccount() {
         if (saved) renderList(name, saved.channels);
       }
       if (lists.favorites.signature === undefined) $('favorites-loading').hidden = false;
+      if (lists.history.signature === undefined) showHistory('loading');
     }
     return checkAccount();
   })();
@@ -401,7 +405,7 @@ async function loadAccount() {
     setStatus(account.loggedIn);
     $('state-logged-out').hidden = account.loggedIn;
     if (!account.loggedIn) $('favorites-loading').hidden = true;
-    apiError = null;
+    favoritesError = null;
     renderCacheNote();
     renderError();
   }
@@ -429,6 +433,7 @@ $('btn-browse').addEventListener('click', () => {
   const open = panel.hidden;
   panel.hidden = !open;
   $('btn-browse').setAttribute('aria-expanded', String(open));
+  renderError();
   if (open && currentTab() === 'history') loadHistory();
 });
 

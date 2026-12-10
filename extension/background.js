@@ -53,7 +53,7 @@ async function handle(msg) {
       ? await chrome.runtime.sendMessage({ ...msg, target: 'offscreen' })
       : { ...IDLE_STATE, volume: await storedVolume(), muted: await storedMuted() };
     stoppedRev = state.rev ?? stoppedRev;
-    await chrome.storage.local.remove('lastPlayback');
+    await chrome.storage.session.remove('lastPlayback');
     return state;
   }
   if (msg.type === 'play' || msg.type === 'playTrack') {
@@ -65,7 +65,7 @@ async function handle(msg) {
   }
   if (await hasOffscreen()) return chrome.runtime.sendMessage({ ...msg, target: 'offscreen' });
 
-  const { lastPlayback } = await chrome.storage.local.get('lastPlayback');
+  const { lastPlayback } = await chrome.storage.session.get('lastPlayback');
   const { channel, track } = lastPlayback ?? IDLE_STATE;
   const volume = await storedVolume();
   const muted = await storedMuted();
@@ -95,11 +95,11 @@ let commandQueue = Promise.resolve();
 
 async function savePlayback({ status, channel, track, rev }) {
   if (!track || rev <= stoppedRev || !['playing', 'paused', 'loading'].includes(status)) return;
-  const { lastPlayback } = await chrome.storage.local.get('lastPlayback');
+  const { lastPlayback } = await chrome.storage.session.get('lastPlayback');
   if (lastPlayback && lastPlayback.channel?.id === channel?.id &&
       lastPlayback.track?.audioUrl === track.audioUrl && lastPlayback.track.title === track.title &&
       lastPlayback.track.artist === track.artist) return;
-  await chrome.storage.local.set({ lastPlayback: { channel, track } });
+  await chrome.storage.session.set({ lastPlayback: { channel, track } });
 }
 
 function enqueueCommand(msg) {
@@ -119,6 +119,9 @@ async function migrateLegacyHistory() {
 }
 
 let playedQueue = migrateLegacyHistory().catch(() => {});
+
+// Versions up to 0.4.2 kept the last track in local storage, where it outlived the browser.
+chrome.storage.local.remove('lastPlayback').catch(() => {});
 
 function record(entry) {
   playedQueue = playedQueue.then(async () => {

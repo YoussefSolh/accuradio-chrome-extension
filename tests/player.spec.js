@@ -11,7 +11,7 @@ async function hostPage(context, extensionId) {
 const state = (page) => send(page, { type: 'getState' });
 const expectStatus = (page, status) =>
   expect.poll(async () => (await state(page)).status, { timeout: 10000 }).toBe(status);
-const lastPlayback = (page) => page.evaluate(async () => (await chrome.storage.local.get('lastPlayback')).lastPlayback);
+const lastPlayback = (page) => page.evaluate(async () => (await chrome.storage.session.get('lastPlayback')).lastPlayback);
 
 async function closeOffscreen(context) {
   const [worker] = context.serviceWorkers();
@@ -78,6 +78,17 @@ test('saved playback survives a worker restart and Next fetches a fresh playlist
   expect(await send(page, { type: 'stop' })).toMatchObject({ status: 'idle', channel: null, track: null });
   expect(await lastPlayback(page)).toBeUndefined();
   expect(await worker.evaluate(() => chrome.offscreen.hasDocument())).toBe(false);
+  expect(api.unexpected).toEqual([]);
+});
+
+test('a last track left in local storage by an older version is removed, not restored', async ({ api, context, extensionId }) => {
+  const page = await hostPage(context, extensionId);
+  await state(page);
+  const track = { title: 'Old', artist: 'A', audioUrl: 'https://cdn.accuradio.com/old.m4a' };
+  await page.evaluate((v) => chrome.storage.local.set({ lastPlayback: v }), { channel: CHANNEL, track });
+  await stopServiceWorker(context, page);
+  expect(await state(page)).toMatchObject({ status: 'idle', channel: null, track: null });
+  await expect.poll(() => page.evaluate(() => chrome.storage.local.get('lastPlayback'))).toEqual({});
   expect(api.unexpected).toEqual([]);
 });
 

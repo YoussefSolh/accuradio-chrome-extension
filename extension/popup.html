@@ -53,8 +53,8 @@
   <div id="browse-panel" hidden>
     <div class="tabs-gutter">
       <div class="tabs" role="tablist" aria-label="Library">
-        <button id="tab-favorites" class="tab" type="button" role="tab" aria-selected="true" aria-controls="favorites-panel">Favorites</button>
-        <button id="tab-history" class="tab" type="button" role="tab" aria-selected="false" aria-controls="history-panel" tabindex="-1">History</button>
+        <button id="tab-history" class="tab" type="button" role="tab" aria-selected="true" aria-controls="history-panel">History</button>
+        <button id="tab-favorites" class="tab" type="button" role="tab" aria-selected="false" aria-controls="favorites-panel" tabindex="-1">Favorites</button>
         <button id="tab-played" class="tab" type="button" role="tab" aria-selected="false" aria-controls="played-panel" tabindex="-1">Played songs</button>
       </div>
     </div>
@@ -62,6 +62,14 @@
     <p id="cache-note" role="status" hidden>Showing saved list</p>
 
     <main class="scroll">
+      <div id="history-panel" role="tabpanel" aria-labelledby="tab-history">
+        <span id="history-loading" class="panel-spinner" role="status" aria-label="Loading" hidden></span>
+        <p id="history-logged-out" class="empty" hidden>Log in on accuradio.com to see your history</p>
+        <p id="history-error" class="empty error-text" role="alert" hidden></p>
+        <p id="history-empty" class="empty" hidden>No channels in your history yet</p>
+        <div id="history-list"></div>
+      </div>
+
       <div id="favorites-panel" role="tabpanel" aria-labelledby="tab-favorites" hidden>
         <section id="state-logged-out" class="signin" hidden>
           <svg class="signin-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v5H5a1 1 0 0 1-1-1v-4Zm16 0h-3v5h2a1 1 0 0 0 1-1v-4Z"/></svg>
@@ -75,14 +83,6 @@
           <p id="favorites-empty" class="empty" hidden>You have no favorite channels yet.</p>
           <div id="favorites"></div>
         </section>
-      </div>
-
-      <div id="history-panel" role="tabpanel" aria-labelledby="tab-history" hidden>
-        <span id="history-loading" class="panel-spinner" role="status" aria-label="Loading" hidden></span>
-        <p id="history-logged-out" class="empty" hidden>Log in on accuradio.com to see your history</p>
-        <p id="history-error" class="empty error-text" role="alert" hidden></p>
-        <p id="history-empty" class="empty" hidden>No channels in your history yet</p>
-        <div id="history-list"></div>
       </div>
 
       <div id="played-panel" role="tabpanel" aria-labelledby="tab-played" hidden>
