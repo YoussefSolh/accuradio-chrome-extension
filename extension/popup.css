@@ -78,7 +78,7 @@ button { font: inherit; color: inherit; }
 .tabs-gutter { flex: none; }
 
 /* tabs */
-.tabs { display: flex; gap: 4px; margin: 8px 12px 0; padding: 4px; border-radius: 10px; background: rgba(0, 0, 0, 0.28); }
+.tabs { display: flex; gap: 4px; margin: 0 12px; padding: 4px; border-radius: 10px; background: rgba(0, 0, 0, 0.28); }
 .tab { flex: 1; min-height: 36px; padding: 4px 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; }
 .tab:focus-visible { outline: 2px solid var(--text); outline-offset: -3px; }
 .tab:hover { color: var(--text); }
