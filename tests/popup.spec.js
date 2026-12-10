@@ -542,3 +542,27 @@ test('volume slider: range 0-100, starts at 70 by default, shows a stored 1.0 as
   const second = await openPopup(context, extensionId);
   await expect(second.locator('#volume')).toHaveValue('100');
 });
+
+test('layout: side gaps match with a scrolling list, and a long song title does not resize the player', async ({ api, context, extensionId }) => {
+  api.loggedIn = true;
+  api.favorites = Array.from({ length: 30 }, (_, i) => rawChannel(`Channel ${i}`, i + 1));
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await openBrowse(popup);
+  await popup.getByRole('tab', { name: 'Favorites' }).click();
+  await expect(popup.locator('#favorites button')).toHaveCount(30);
+  const box = (selector) => popup.locator(selector).boundingBox();
+  const [body, tabs, list] = [await box('body'), await box('.tabs'), await box('#favorites')];
+  for (const el of [tabs, list]) {
+    expect(el.x - body.x).toBeCloseTo(12, 0);
+    expect(body.x + body.width - (el.x + el.width)).toBeCloseTo(12, 0);
+  }
+  const before = (await box('#now-playing')).height;
+  await popup.evaluate(() => {
+    document.getElementById('np-title').textContent = 'A very long song title '.repeat(8);
+    document.getElementById('np-artist').textContent = 'Artist';
+    document.getElementById('np-channel').textContent = 'Channel';
+  });
+  expect((await box('#now-playing')).height).toBe(before);
+  expect(api.unexpected).toEqual([]);
+});

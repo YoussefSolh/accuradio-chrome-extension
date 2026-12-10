@@ -60,7 +60,7 @@ button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* header */
-.top { display: flex; align-items: center; justify-content: space-between; padding: 12px; }
+.top { display: flex; align-items: center; justify-content: space-between; padding: 12px; min-height: 50px; }
 .wordmark { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
 .wordmark-dot { display: inline-block; width: 7px; height: 7px; margin-left: 2px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
 .status { display: inline-flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--muted); }
@@ -72,9 +72,10 @@ button { font: inherit; color: inherit; }
 .banner { display: flex; gap: 8px; margin: 8px 12px; padding: 8px 12px; border: 1px solid rgba(255, 179, 179, 0.5); border-left-width: 4px; border-radius: 8px; background: rgba(255, 179, 179, 0.12); color: #ffe3e3; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .banner::before { content: "!"; flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--danger); color: #2b112f; font-weight: 800; font-size: 12px; line-height: 18px; text-align: center; }
 
-/* Reserve the same native gutter as the list (classic scrollbars; overlay scrollbars take no space on either). */
-.tabs-gutter, .scroll { scrollbar-gutter: stable; scrollbar-width: thin; }
-.tabs-gutter { flex: none; overflow: hidden; }
+/* The list's scrollbar sits inside its right padding (6px bar + 6px), so both sides measure 12px. */
+.scroll::-webkit-scrollbar { width: 6px; }
+.scroll::-webkit-scrollbar-thumb { border-radius: 3px; background: var(--line); }
+.tabs-gutter { flex: none; }
 
 /* tabs */
 .tabs { display: flex; gap: 4px; margin: 8px 12px 0; padding: 4px; border-radius: 10px; background: rgba(0, 0, 0, 0.28); }
@@ -84,7 +85,7 @@ button { font: inherit; color: inherit; }
 .tab[aria-selected="true"] { background: var(--primary); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
 
 /* scrolling content */
-.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; scroll-padding-block: 4px; scrollbar-color: var(--line) transparent; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 12px 6px 12px 12px; scroll-padding-block: 4px; }
 .empty { margin: 24px 0 0; text-align: center; color: var(--muted); }
 
 /* logged out */
@@ -133,7 +134,7 @@ button.channel.current { border-color: var(--accent); background: linear-gradien
 
 /* Now-playing bar */
 .bar { flex: none; padding: 12px; border-top: 1px solid var(--line); background: linear-gradient(180deg, #3f1c45, #33163a); }
-.bar-info { display: flex; align-items: center; gap: 12px; }
+.bar-info { display: flex; align-items: center; gap: 12px; height: 74px; }
 .art { position: relative; flex: none; width: 52px; height: 52px; border-radius: 10px; overflow: hidden; background: var(--panel); }
 .art::before { content: "\266B"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 22px; }
 #np-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
