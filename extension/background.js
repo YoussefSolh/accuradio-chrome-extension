@@ -8,24 +8,58 @@ const IDLE_STATE = { status: 'idle', channel: null, track: null, error: null, vo
 const COMMANDS = ['getState', 'play', 'pause', 'resume', 'stop', 'next', 'volume', 'mute', 'playTrack'];
 const PLAYED_LIMIT = 50;
 
+// Chrome API calls that can wait on the offscreen document get a deadline: commands run one at a time,
+// so a call that never settles would block every later command (and the popup's state) until the browser restarts.
+const OFFSCREEN_TIMEOUT_MS = 3000;
+
 let creating = null;
 let stoppedRev = 0;
 
+function withTimeout(promise, ms, what) {
+  let timer;
+  const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms); });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
 async function hasOffscreen() {
-  const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+  const contexts = await withTimeout(chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] }), OFFSCREEN_TIMEOUT_MS, 'getContexts');
   return contexts.length > 0;
 }
 
 async function ensureOffscreen() {
   if (await hasOffscreen()) return;
   if (!creating) {
-    creating = chrome.offscreen.createDocument({
+    creating = withTimeout(chrome.offscreen.createDocument({
       url: 'offscreen.html',
       reasons: ['AUDIO_PLAYBACK'],
       justification: 'Play AccuRadio audio while the popup is closed',
-    }).then(() => { stoppedRev = 0; }).finally(() => { creating = null; });
+    }), OFFSCREEN_TIMEOUT_MS * 2, 'createDocument').then(() => { stoppedRev = 0; }).finally(() => { creating = null; });
   }
   await creating;
+}
+
+// Sends a command to the offscreen document and returns its state. A document that is listed but does
+// not answer (or answers without a state) is an error here, not a silent hang.
+async function toOffscreen(msg) {
+  const state = await withTimeout(chrome.runtime.sendMessage({ ...msg, target: 'offscreen' }), OFFSCREEN_TIMEOUT_MS, 'offscreen reply');
+  if (!state || typeof state.status !== 'string') throw new Error('offscreen document returned no state');
+  return state;
+}
+
+// A document that stopped answering would otherwise stay listed by Chrome for as long as the browser runs.
+async function discardOffscreen() {
+  await chrome.offscreen.closeDocument().catch(() => {});
+}
+
+// The live state from the offscreen document, or null when there is none or it is broken (then discarded).
+async function liveState(msg) {
+  if (!await hasOffscreen()) return null;
+  try {
+    return await toOffscreen(msg);
+  } catch {
+    await discardOffscreen();
+    return null;
+  }
 }
 
 // The offscreen document has no chrome.storage, so the volume level is persisted here.
@@ -49,21 +83,28 @@ async function handle(msg) {
   }
   if (msg.type === 'stop') {
     // Fence off snapshots emitted before Stop but delivered while the command was in flight.
-    const state = await hasOffscreen()
-      ? await chrome.runtime.sendMessage({ ...msg, target: 'offscreen' })
-      : { ...IDLE_STATE, volume: await storedVolume(), muted: await storedMuted() };
+    const state = await liveState(msg) ?? { ...IDLE_STATE, volume: await storedVolume(), muted: await storedMuted() };
     stoppedRev = state.rev ?? stoppedRev;
     await chrome.storage.session.remove('lastPlayback');
     return state;
   }
   if (msg.type === 'play' || msg.type === 'playTrack') {
+    const command = { ...msg, volume: await storedVolume(), muted: await storedMuted() };
+    let state;
     await ensureOffscreen();
-    const state = await chrome.runtime.sendMessage({ ...msg, volume: await storedVolume(), muted: await storedMuted(), target: 'offscreen' });
+    try {
+      state = await toOffscreen(command);
+    } catch {
+      await discardOffscreen();
+      await ensureOffscreen();
+      state = await toOffscreen(command);
+    }
     // The site's channel history changes once something plays, so its saved copy must be revalidated.
     if (state && state.status !== 'error') await ChannelCache.markStale(chrome.storage.local, 'history').catch(() => {});
     return state;
   }
-  if (await hasOffscreen()) return chrome.runtime.sendMessage({ ...msg, target: 'offscreen' });
+  const live = await liveState(msg);
+  if (live) return live;
 
   const { lastPlayback } = await chrome.storage.session.get('lastPlayback');
   const { channel, track } = lastPlayback ?? IDLE_STATE;
@@ -74,8 +115,8 @@ async function handle(msg) {
   if (msg.type === 'next' && channel) return handle({ type: 'play', channel });
   if (msg.type === 'resume') {
     await ensureOffscreen();
-    await chrome.runtime.sendMessage(restore);
-    return chrome.runtime.sendMessage({ type: 'resume', target: 'offscreen' });
+    await toOffscreen(restore);
+    return toOffscreen({ type: 'resume' });
   }
   return { status: 'paused', channel, track, error: null, volume, muted };
 }
