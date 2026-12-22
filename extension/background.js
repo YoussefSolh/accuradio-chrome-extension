@@ -135,7 +135,13 @@ function unavailableState() {
 let commandQueue = Promise.resolve();
 
 async function savePlayback({ status, channel, track, rev }) {
-  if (!track || rev <= stoppedRev || !['playing', 'paused', 'loading'].includes(status)) return;
+  if (rev <= stoppedRev) return;
+  // An error or a finished direct track must not leave an older song to be restored once Chrome reaps the document.
+  if (status === 'idle' || status === 'error') {
+    await chrome.storage.session.remove('lastPlayback');
+    return;
+  }
+  if (!track || !['playing', 'paused', 'loading'].includes(status)) return;
   const { lastPlayback } = await chrome.storage.session.get('lastPlayback');
   if (lastPlayback && lastPlayback.channel?.id === channel?.id &&
       lastPlayback.track?.audioUrl === track.audioUrl && lastPlayback.track.title === track.title &&

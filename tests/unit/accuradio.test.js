@@ -255,3 +255,22 @@ test('isTrustedUrl accepts only https urls on trusted hosts', () => {
     assert.equal(isTrustedUrl(bad), false);
   }
 });
+
+test('getUserStatus: a body without a boolean logged_in is a bad response, not a logout', async () => {
+  for (const body of [{}, [], null, { logged_in: 'yes' }]) {
+    await assert.rejects(
+      createClient(fakeFetch({ '/listener/user-status/': { body } })).getUserStatus(), ApiError);
+  }
+});
+
+test('getFavorites skips malformed items instead of failing the whole list', async () => {
+  const out = await createClient(fakeFetch({ '/c/m/json/favorites/': { body: {
+    status: 'ok', channels: [null, { name: 'no id' }, { _id: { $oid: 'a1' }, andoid: 1, name: 'Good' }] } } })).getFavorites();
+  assert.deepEqual(out.map((c) => c.id), ['a1']);
+});
+
+test('getPlaylist skips null items and items without fn or title', async () => {
+  const out = await createClient(fakeFetch({ '/playlist/json/c1/': { body: [null, { title: 'no fn' }, song('ok')] } }))
+    .getPlaylist({ id: 'c1', andoid: 1 });
+  assert.equal(out.length, 1);
+});

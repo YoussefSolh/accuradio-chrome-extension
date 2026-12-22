@@ -109,6 +109,10 @@ async function command(msg) {
     setPlayerState(state);
   } catch {
     commandError = UNAVAILABLE_MESSAGE;
+    if (msg.type === 'play') {
+      // Roll back the optimistic loading state: nothing is loading if the worker never answered.
+      sendWithRetry({ type: 'getState' }).then(setPlayerState, () => {});
+    }
     renderError();
   }
 }

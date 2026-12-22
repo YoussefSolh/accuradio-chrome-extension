@@ -46,3 +46,19 @@ test('Play on a channel still works when the offscreen document stopped answerin
   await expectStatus(page, 'playing');
   expect(api.unexpected).toEqual([]);
 });
+
+// After an error the saved track must not come back as "paused" once Chrome reaps the offscreen document.
+test('a playlist error is not replaced by the older saved track when the document is gone', async ({ api, context, extensionId }) => {
+  api.playlist = [rawSong('a')];
+  const page = await hostPage(context, extensionId);
+  await send(page, { type: 'play', channel: CHANNEL });
+  await expectStatus(page, 'playing');
+
+  api.playlist = { reason: 'exceeded_daily_limits' };
+  await send(page, { type: 'next' });
+  await expectStatus(page, 'error');
+  await expect.poll(() => page.evaluate(async () => (await chrome.storage.session.get('lastPlayback')).lastPlayback ?? null)).toBeNull();
+
+  await page.evaluate(() => chrome.offscreen.closeDocument());
+  expect(await state(page)).toMatchObject({ status: 'idle', track: null });
+});

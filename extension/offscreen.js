@@ -249,6 +249,7 @@ audio.addEventListener('ended', () => {
     setState({ status: 'idle', track: null, error: null });
     return;
   }
+  if (!queue.length) setState({ status: 'loading', track: null });
   playNext();
 });
 
