@@ -112,7 +112,8 @@
     return {
       async getUserStatus() {
         const body = await getJson('/listener/user-status/');
-        const loggedIn = !!body?.logged_in;
+        if (!body || typeof body.logged_in !== 'boolean') throw new ApiError('Unexpected user status', 'bad_response');
+        const loggedIn = body.logged_in;
         const id = loggedIn ? body.unique_id : null;
         const accountId = typeof id === 'string' && id ? id : (typeof id === 'number' && Number.isFinite(id) ? String(id) : null);
         return { loggedIn, accountId };
@@ -120,7 +121,7 @@
       async getFavorites() {
         const body = await getJson('/c/m/json/favorites/');
         if (!body || body.status !== 'ok') throw new ApiError('Could not load favorites', 'bad_response');
-        return (body.channels || []).map(mapChannel);
+        return (body.channels || []).filter((c) => c && c._id && c._id.$oid).map(mapChannel);
       },
       // The signed-in user's channel history, as shown on the site's History page (read-only). Same
       // channel shape as the favorites. See docs/superpowers/specs/recon-accuradio-history.md.
@@ -135,7 +136,7 @@
           if (body && body.reason === 'exceeded_daily_limits') throw new DailyLimitError();
           throw new ApiError('Playlist error', body && body.reason);
         }
-        return body.filter((t) => !isAd(t)).map(mapTrack);
+        return body.filter((t) => t && !isAd(t) && typeof t.fn === 'string' && typeof t.title === 'string').map(mapTrack);
       },
     };
   }

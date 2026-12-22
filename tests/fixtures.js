@@ -11,7 +11,10 @@ const test = base.test.extend({
   api: async ({}, use) => {
     const api = await startStub();
     await use(api);
+    // A tab opened on the stub host makes the browser fetch its favicon on its own; that is not extension traffic.
+    const unexpected = api.unexpected.filter((u) => !u.endsWith('/favicon.ico'));
     await api.close();
+    base.expect(unexpected).toEqual([]);
   },
   context: async ({ api }, use) => {
     const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-ext-'));

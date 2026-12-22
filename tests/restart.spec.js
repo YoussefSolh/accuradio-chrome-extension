@@ -22,8 +22,10 @@ test('closing the browser clears the last played song but keeps the volume', asy
     await page.goto(`chrome-extension://${worker.url().split('/')[2]}/popup.html`);
     return { context, page };
   };
+  const opened = [];
   try {
     const first = await open();
+    opened.push(first.context);
     await send(first.page, { type: 'volume', value: 0.4 });
     await send(first.page, { type: 'play', channel: CHANNEL });
     await expect.poll(() => first.page.evaluate(async () =>
@@ -31,11 +33,13 @@ test('closing the browser clears the last played song but keeps the volume', asy
     await first.context.close();
 
     const second = await open();
+    opened.push(second.context);
     expect(await send(second.page, { type: 'getState' }))
       .toMatchObject({ status: 'idle', channel: null, track: null, volume: 0.4 });
     await expect(second.page.locator('#now-playing')).toContainText('Nothing playing');
     await second.context.close();
   } finally {
+    await Promise.all(opened.map((c) => c.close().catch(() => {})));
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 });

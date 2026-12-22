@@ -365,10 +365,12 @@ test('malformed commands are ignored and answered with the current state', async
   expect(await send(page, { type: 'volume', value: 'loud' })).toMatchObject({ volume: 0.6 });
   expect(await send(page, { type: 'mute', muted: 'yes' })).toMatchObject({ muted: false });
 
+  const seeded = { channelId: 'c1', andoid: 1, channelTitle: 'Seed', channelArt: null, title: 'Seeded', artist: 'A', artUrl: null, playedAt: 1 };
+  await page.evaluate(async (entry) => chrome.storage.local.set({ playedSongs: [entry] }), seeded);
   await send(page, { type: 'record', entry: { title: 'bogus' } });
-  await send(page, { type: 'clearPlayed' }); // a round trip through the worker queue
+  await send(page, { type: 'getState' }); // a round trip through the worker queue
   const stored = await page.evaluate(async () => (await chrome.storage.local.get('playedSongs')).playedSongs || []);
-  expect(stored.some((e) => e.title === 'bogus')).toBe(false);
+  expect(stored).toEqual([seeded]);
 });
 
 // ---- review fixes: secondary CDN ----
