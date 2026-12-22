@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AccuRadio Login",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "Play your AccuRadio favorites from the toolbar.",
   "minimum_chrome_version": "116",
   "icons": {
