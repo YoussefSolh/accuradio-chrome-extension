@@ -176,7 +176,9 @@ function setVolume(value, unmute = true) {
 }
 
 function pause() {
-  if (state.status !== 'playing' && state.status !== 'loading') return;
+  // A resume that is still buffering reports 'paused' with holding cleared: a pause then has to take effect too.
+  const resuming = state.status === 'paused' && !holding;
+  if (state.status !== 'playing' && state.status !== 'loading' && !resuming) return;
   holding = true;
   audio.pause();
   setState({ status: 'paused' });
